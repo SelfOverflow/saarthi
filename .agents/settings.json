@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "AfterAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "saarthi-verify",
+            "type": "command",
+            "command": "saarthi verify"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      ".env*",
+      "**/.env*",
+      "**/secrets/**",
+      "**/*.pem",
+      "**/*.key",
+      "**/*.sqlite*",
+      "**/fixtures/*sensitive*"
+    ]
+  }
+}
