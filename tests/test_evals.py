@@ -84,4 +84,3 @@ def test_cli_eval_command_reads_yaml_and_reports_results(tmp_path: Path) -> None
     res = runner.invoke(app, ["eval", "--repo", str(tmp_path)])
     assert res.exit_code == 0
     assert "1/1 passed" in res.output
-

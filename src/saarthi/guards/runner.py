@@ -19,6 +19,7 @@ LOCKFILE_PATTERNS = [
     "go.sum",
 ]
 
+
 def _matches_any(path: str, patterns: list[str]) -> bool:
     return any(fnmatch(path, pat) or path.startswith(pat.rstrip("/")) for pat in patterns)
 

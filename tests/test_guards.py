@@ -55,6 +55,7 @@ def test_blocks_undeclared_file_edits_and_pii_log_leaks(tmp_path: Path) -> None:
     assert verdict_pii.passed is False
     assert "patient_id" in verdict_pii.reason
 
+
 def test_excludes_markdown_and_lockfiles_from_diff_budget_but_scans_for_secrets(tmp_path: Path) -> None:
     _init_git_repo(tmp_path)
     cfg = HarnessConfig()
@@ -93,4 +94,3 @@ def test_excludes_markdown_and_lockfiles_from_diff_budget_but_scans_for_secrets(
     verdict_secret = run_all_guards(tmp_path, cfg)
     assert verdict_secret.passed is False
     assert "privacy-gate" in verdict_secret.reason.lower()
-

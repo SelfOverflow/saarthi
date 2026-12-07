@@ -47,5 +47,3 @@ def get_diff_stats(cwd: Path, exclude_patterns: list[str] | None = None) -> tupl
             total_lines += len(full_path.read_text(encoding="utf-8", errors="ignore").splitlines())
 
     return len(seen), total_lines
-
-
