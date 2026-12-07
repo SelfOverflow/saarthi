@@ -1,0 +1,5 @@
+---
+name: pii-safe-logs
+description: Prevents logging raw PII or secrets across application code and tests.
+---
+Never pass sensitive fields ({{ security.sensitive_fields | join(', ') }}) or raw request/user objects to `logger.*` or `print()`. Always sanitize with `saarthi.privacy.mask_dict` / `mask_text`.

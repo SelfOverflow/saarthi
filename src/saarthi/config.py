@@ -53,7 +53,19 @@ class WorkflowConfig(BaseModel):
     specs_dir: str = ".harness/specs"
     require_approved_spec: bool = True
     enforce_spec_file_scope: bool = True
-    exempt_paths: list[str] = Field(default_factory=lambda: ["docs/**", "README.md"])
+    exempt_paths: list[str] = Field(
+        default_factory=lambda: [
+            "docs/**",
+            "README.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+            "AGENTS.md",
+            ".geminiignore",
+            ".claude/**",
+            ".gemini/**",
+            ".agents/**",
+        ]
+    )
 
 
 class MinimalDiffConfig(BaseModel):

@@ -1,0 +1,5 @@
+---
+name: minimal-diff
+description: Enforces surgical changes within {{ minimal_diff.max_files }} files and {{ minimal_diff.max_lines }} lines.
+---
+Make the smallest possible change that satisfies the approved spec. Stay within {{ minimal_diff.max_files }} files and {{ minimal_diff.max_lines }} changed lines. Never modify protected paths: {{ minimal_diff.protected_paths | join(', ') }}.
