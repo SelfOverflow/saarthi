@@ -53,6 +53,8 @@ ignore = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.14"
+mypy_path = ["src"]
+packages = ["saarthi"]
 strict = true
 warn_return_any = true
 warn_unused_configs = true
