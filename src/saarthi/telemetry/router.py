@@ -13,10 +13,11 @@ def emit_verification_telemetry(
     config: HarnessConfig,
     verdict: GateVerdict,
     duration_ms: int,
+    mode: str = "working_tree",
 ) -> None:
     """Route verification telemetry to local JSONL, LangSmith OTLP, or both."""
-    mode = config.observability.mode
-    sanitized_event = record_local_metric(repo_root, config, verdict, duration_ms)
+    obs_mode = config.observability.mode
+    sanitized_event = record_local_metric(repo_root, config, verdict, duration_ms, mode=mode)
 
-    if mode in {"langsmith", "dual"} or config.observability.langsmith.enabled:
+    if obs_mode in {"langsmith", "dual"} or config.observability.langsmith.enabled:
         export_langsmith_otlp_span(config, sanitized_event, duration_ms)

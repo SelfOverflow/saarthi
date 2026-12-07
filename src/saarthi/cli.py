@@ -1,13 +1,17 @@
 import time
+import tomllib
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 
 from saarthi.config import HarnessConfig, detect_language_profiles, load_config, save_config
 from saarthi.evals.worktree_runner import load_eval_suite, run_eval_suite
+from saarthi.guards.git_utils import GitRepoError
 from saarthi.guards.runner import run_all_guards
-from saarthi.privacy import install_pii_masking
+from saarthi.hooks import HookError, install_pre_commit_hook, uninstall_pre_commit_hook
+from saarthi.privacy import install_pii_masking, mask_text
 from saarthi.specs import approve_spec, create_spec_bundle
 from saarthi.sync import sync_workspace
 from saarthi.telemetry.router import emit_verification_telemetry, summarize_metrics
@@ -21,8 +25,10 @@ app = typer.Typer(
 )
 spec_app = typer.Typer(help="Manage 0-to-1 requirements, specs, and plans.")
 skill_app = typer.Typer(help="Scaffold and manage custom skills.")
+hook_app = typer.Typer(help="Manage Git pre-commit hooks.")
 app.add_typer(spec_app, name="spec")
 app.add_typer(skill_app, name="skill")
+app.add_typer(hook_app, name="hook")
 
 RepoOption = Annotated[Path, typer.Option("--repo", help="Target repository path")]
 
@@ -117,25 +123,74 @@ def skill_new(
     typer.echo(f"Created custom skill at {template}. Add '{name}' to [skills.enabled] and run `saarthi sync`.")
 
 
+@hook_app.command("install")
+def hook_install(
+    repo: RepoOption = Path("."),
+    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing non-Saarthi hook")] = False,
+) -> None:
+    """Install the Saarthi Git pre-commit hook (`saarthi verify --staged`)."""
+    try:
+        hook_path = install_pre_commit_hook(repo.resolve(), force=force)
+    except HookError as exc:
+        typer.echo(mask_text(str(exc)), err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Installed Saarthi pre-commit hook at {hook_path}")
+
+
+@hook_app.command("uninstall")
+def hook_uninstall(
+    repo: RepoOption = Path("."),
+    force: Annotated[
+        bool, typer.Option("--force", help="Remove pre-commit hook even if not managed by Saarthi")
+    ] = False,
+) -> None:
+    """Remove the Saarthi Git pre-commit hook."""
+    try:
+        removed = uninstall_pre_commit_hook(repo.resolve(), force=force)
+    except HookError as exc:
+        typer.echo(mask_text(str(exc)), err=True)
+        raise typer.Exit(code=1) from exc
+    if removed is None:
+        typer.echo("No pre-commit hook installed.")
+    else:
+        typer.echo(f"Removed pre-commit hook at {removed}")
+
+
 @app.command()
-def verify(repo: RepoOption = Path(".")) -> None:
+def verify(
+    repo: RepoOption = Path("."),
+    staged: Annotated[bool, typer.Option("--staged", help="Verify staged Git index changes only")] = False,
+) -> None:
     """Run deterministic spec, diff-budget, zero-PII, and language verification gates."""
     root = repo.resolve()
     config_path = root / ".harness" / "harness.toml"
+    if config_path.is_symlink() and not config_path.exists():
+        typer.echo(f"Invalid configuration symlink at {config_path}", err=True)
+        raise typer.Exit(code=1)
     if not config_path.exists():
         typer.echo("No .harness/harness.toml found; skipping verification.")
         raise typer.Exit(code=0)
 
-    cfg = load_config(config_path)
+    try:
+        cfg = load_config(config_path)
+    except (tomllib.TOMLDecodeError, ValidationError, OSError) as exc:
+        typer.echo(mask_text(f"Invalid configuration at {config_path}: {exc}"), err=True)
+        raise typer.Exit(code=1) from exc
     start = time.perf_counter()
-    verdict = run_all_guards(root, cfg)
+    try:
+        verdict = run_all_guards(root, cfg, staged=staged)
+    except GitRepoError as exc:
+        typer.echo(mask_text(str(exc)), err=True)
+        raise typer.Exit(code=1) from exc
     duration_ms = int((time.perf_counter() - start) * 1000)
-    emit_verification_telemetry(root, cfg, verdict, duration_ms=duration_ms)
+    mode = "staged" if staged else "working_tree"
+    emit_verification_telemetry(root, cfg, verdict, duration_ms=duration_ms, mode=mode)
 
     if not verdict.passed:
-        typer.echo(verdict.reason, err=True)
+        typer.echo(mask_text(verdict.reason), err=True)
         raise typer.Exit(code=2)
-    typer.echo(f"saarthi verify passed ({verdict.files_changed} files, {verdict.lines_changed} lines).")
+    prefix = "saarthi verify (staged)" if staged else "saarthi verify"
+    typer.echo(f"{prefix} passed ({verdict.files_changed} files, {verdict.lines_changed} lines).")
 
 
 @app.command()

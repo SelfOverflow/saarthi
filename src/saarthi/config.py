@@ -111,6 +111,19 @@ class ObservabilityConfig(BaseModel):
     langsmith: LangSmithObservabilityConfig = Field(default_factory=LangSmithObservabilityConfig)
 
 
+class PreCommitHookConfig(BaseModel):
+    """Settings controlling staged pre-commit verification checks."""
+
+    run_lint: bool = True
+    run_tests: bool = True
+
+
+class HooksConfig(BaseModel):
+    """Git hook configuration."""
+
+    pre_commit: PreCommitHookConfig = Field(default_factory=PreCommitHookConfig)
+
+
 class HarnessConfig(BaseModel):
     harness: HarnessMeta = Field(default_factory=HarnessMeta)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
@@ -119,6 +132,7 @@ class HarnessConfig(BaseModel):
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     adversarial: AdversarialConfig = Field(default_factory=AdversarialConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+    hooks: HooksConfig = Field(default_factory=HooksConfig)
 
 
 ECOSYSTEM_DETECTORS: tuple[tuple[str, CommandProfile], ...] = (

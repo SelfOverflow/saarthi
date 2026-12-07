@@ -23,11 +23,13 @@ def record_local_metric(
     config: HarnessConfig,
     verdict: GateVerdict,
     duration_ms: int,
+    mode: str = "working_tree",
 ) -> dict[str, Any]:
-    """Append a PII-masked JSONL metric event and return the sanitized record."""
+    """Append a PII-masked JSONL metric event (tagged with verification `mode`) and return it."""
     raw_event: dict[str, Any] = {
         "timestamp": datetime.now(UTC).isoformat(),
         "spec_slug": verdict.spec_slug,
+        "mode": mode,
         "passed": verdict.passed,
         "files_changed": verdict.files_changed,
         "lines_changed": verdict.lines_changed,

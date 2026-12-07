@@ -1,115 +1,173 @@
 import shlex
 import subprocess
-from fnmatch import fnmatch
 from pathlib import Path
 
 from saarthi.config import HarnessConfig
-from saarthi.guards.git_utils import get_changed_files, get_diff_stats
+from saarthi.guards.git_utils import (
+    StagedChange,
+    get_changed_files,
+    get_diff_stats,
+    get_staged_changes,
+    get_staged_diff_stats,
+    matches_any,
+)
 from saarthi.guards.models import GateVerdict
 from saarthi.guards.privacy_guard import check_privacy_and_logs
+from saarthi.privacy import mask_text
 from saarthi.specs import get_active_spec
 
 
-def _matches_any(path: str, patterns: list[str]) -> bool:
-    return any(fnmatch(path, pat) or path.startswith(pat.rstrip("/")) for pat in patterns)
+def _fail(files_count: int, lines_count: int, reason: str, spec_slug: str = "") -> GateVerdict:
+    return GateVerdict(
+        passed=False,
+        files_changed=files_count,
+        lines_changed=lines_count,
+        spec_slug=spec_slug,
+        reason=mask_text(reason),
+    )
 
 
-def run_all_guards(cwd: Path, config: HarnessConfig) -> GateVerdict:
+def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) -> GateVerdict:
     """Execute spec-scope, diff-budget, privacy, and path-scoped language checks."""
-    changed = get_changed_files(cwd)
     exempt = config.workflow.exempt_paths
-    files_count, lines_count = get_diff_stats(cwd, exclude_patterns=exempt)
+    staged_changes: list[StagedChange] | None = None
 
-    if not changed:
-        return GateVerdict(passed=True)
+    if staged:
+        staged_changes = get_staged_changes(cwd)
+        if not staged_changes:
+            return GateVerdict(passed=True)
+        changed = sorted({c.path for c in staged_changes})
+        touched_paths = sorted({p for c in staged_changes for p in (c.path, c.old_path) if p})
+        files_count, lines_count = get_staged_diff_stats(cwd, exclude_patterns=exempt)
 
-    non_exempt = [f for f in changed if not f.startswith(".harness/") and not _matches_any(f, exempt)]
+        # 0. Hard-Block security.blocked_paths regardless of exempt_paths or spec Target Files
+        blocked = [
+            c.path
+            for c in staged_changes
+            if c.status != "D" and matches_any(c.path, config.security.blocked_paths)
+        ]
+        if blocked:
+            return _fail(
+                files_count,
+                lines_count,
+                f"[privacy-gate] Blocked sensitive paths cannot be staged: {', '.join(blocked)}",
+            )
+    else:
+        changed = get_changed_files(cwd)
+        if not changed:
+            return GateVerdict(passed=True)
+        touched_paths = changed
+        files_count, lines_count = get_diff_stats(cwd, exclude_patterns=exempt)
+
+    non_exempt_paths: set[str] = {
+        f for f in changed if not f.startswith(".harness/") and not matches_any(f, exempt)
+    }
+    if staged_changes:
+        for change in staged_changes:
+            if (
+                change.old_path
+                and not change.old_path.startswith(".harness/")
+                and not matches_any(change.old_path, exempt)
+                and (change.path.startswith(".harness/") or matches_any(change.path, exempt))
+            ):
+                non_exempt_paths.add(change.old_path)
+    non_exempt = sorted(non_exempt_paths)
 
     # 1. Spec & Scope Gate
     active_spec = get_active_spec(cwd / config.workflow.specs_dir)
     if non_exempt and config.workflow.require_approved_spec and active_spec is None:
-        return GateVerdict(
-            passed=False,
-            files_changed=files_count,
-            lines_changed=lines_count,
-            reason="[spec-gate] No approved spec found. Create and approve a spec via `saarthi spec` first.",
+        return _fail(
+            files_count,
+            lines_count,
+            "[spec-gate] No approved spec found. Create and approve a spec via `saarthi spec` first.",
         )
 
     spec_slug = active_spec.slug if active_spec else ""
 
     if non_exempt and active_spec and config.workflow.enforce_spec_file_scope:
-        undeclared = [f for f in non_exempt if not _matches_any(f, active_spec.target_files)]
+        undeclared = [f for f in non_exempt if not matches_any(f, active_spec.target_files)]
         if undeclared:
-            return GateVerdict(
-                passed=False,
-                files_changed=files_count,
-                lines_changed=lines_count,
-                spec_slug=spec_slug if spec_slug else "",
-                reason=f"[spec-gate] Undeclared files modified: {', '.join(undeclared)}",
+            return _fail(
+                files_count,
+                lines_count,
+                f"[spec-gate] Undeclared files modified: {', '.join(undeclared)}",
+                spec_slug=spec_slug,
             )
 
     # 2. Minimal-Diff & Protected-Paths Gate
-    protected = [f for f in changed if _matches_any(f, config.skills.minimal_diff.protected_paths)]
+    protected = [f for f in touched_paths if matches_any(f, config.skills.minimal_diff.protected_paths)]
     if protected:
-        return GateVerdict(
-            passed=False,
-            files_changed=files_count,
-            lines_changed=lines_count,
+        return _fail(
+            files_count,
+            lines_count,
+            f"[minimal-diff] Protected paths cannot be modified: {', '.join(protected)}",
             spec_slug=spec_slug,
-            reason=f"[minimal-diff] Protected paths cannot be modified: {', '.join(protected)}",
         )
 
     if files_count > config.skills.minimal_diff.max_files:
-        return GateVerdict(
-            passed=False,
-            files_changed=files_count,
-            lines_changed=lines_count,
+        return _fail(
+            files_count,
+            lines_count,
+            f"[minimal-diff] Modified {files_count} files (limit: {config.skills.minimal_diff.max_files}).",
             spec_slug=spec_slug,
-            reason=f"[minimal-diff] Modified {files_count} files (limit: {config.skills.minimal_diff.max_files}).",
         )
 
     if lines_count > config.skills.minimal_diff.max_lines:
-        return GateVerdict(
-            passed=False,
-            files_changed=files_count,
-            lines_changed=lines_count,
+        return _fail(
+            files_count,
+            lines_count,
+            f"[minimal-diff] Changed {lines_count} lines (limit: {config.skills.minimal_diff.max_lines}).",
             spec_slug=spec_slug,
-            reason=f"[minimal-diff] Changed {lines_count} lines (limit: {config.skills.minimal_diff.max_lines}).",
         )
 
     # 3. Zero-PII & Secrets Gate (AST + Regex + Log Scan)
-    privacy_err = check_privacy_and_logs(cwd, changed, config.security)
+    privacy_err = check_privacy_and_logs(
+        cwd,
+        changed,
+        config.security,
+        staged=staged,
+        staged_changes=staged_changes,
+    )
     if privacy_err:
-        return GateVerdict(
-            passed=False,
-            files_changed=files_count,
-            lines_changed=lines_count,
-            spec_slug=spec_slug,
-            reason=f"[privacy-gate] {privacy_err}",
-        )
+        return _fail(files_count, lines_count, privacy_err, spec_slug=spec_slug)
 
     # 4. Path-Scoped Polyglot Language Lint & Test Gates
+    run_lint = config.hooks.pre_commit.run_lint if staged else True
+    run_tests = config.hooks.pre_commit.run_tests if staged else True
+
     for profile in config.commands:
-        if not any(_matches_any(f, profile.paths) for f in changed):
+        if not any(matches_any(f, profile.paths) for f in touched_paths):
             continue
-        for label, cmd_str in (("lint", profile.lint), ("test", profile.test)):
+        checks = (
+            ("lint", profile.lint if run_lint else None),
+            ("test", profile.test if run_tests else None),
+        )
+        for label, cmd_str in checks:
             if not cmd_str:
                 continue
-            proc = subprocess.run(
-                shlex.split(cmd_str),
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-            )
+            try:
+                argv = shlex.split(cmd_str)
+                proc = subprocess.run(
+                    argv,
+                    cwd=cwd,
+                    capture_output=True,
+                    text=True,
+                )
+            except (ValueError, OSError) as exc:
+                return _fail(
+                    files_count,
+                    lines_count,
+                    f"[{profile.name}:{label}] Failed to execute command: {exc}",
+                    spec_slug=spec_slug,
+                )
             if proc.returncode != 0:
                 output = (proc.stdout + "\n" + proc.stderr).strip()
                 snippet = output[-600:] if len(output) > 600 else output
-                return GateVerdict(
-                    passed=False,
-                    files_changed=files_count,
-                    lines_changed=lines_count,
+                return _fail(
+                    files_count,
+                    lines_count,
+                    f"[{profile.name}:{label}] Failed (exit {proc.returncode}):\n{snippet}",
                     spec_slug=spec_slug,
-                    reason=f"[{profile.name}:{label}] Failed (exit {proc.returncode}):\n{snippet}",
                 )
 
     return GateVerdict(

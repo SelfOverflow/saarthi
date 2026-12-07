@@ -37,3 +37,27 @@ def test_detect_language_profiles_for_polyglot_repo(tmp_path: Path) -> None:
     profiles = detect_language_profiles(tmp_path)
     names = {p.name for p in profiles}
     assert {"python", "typescript", "go"}.issubset(names)
+
+
+def test_hooks_pre_commit_defaults_and_roundtrip(tmp_path: Path) -> None:
+    cfg = HarnessConfig()
+    assert cfg.hooks.pre_commit.run_lint is True
+    assert cfg.hooks.pre_commit.run_tests is True
+
+    cfg.hooks.pre_commit.run_tests = False
+    config_path = tmp_path / ".harness" / "harness.toml"
+    save_config(cfg, config_path)
+
+    loaded = load_config(config_path)
+    assert loaded.hooks.pre_commit.run_lint is True
+    assert loaded.hooks.pre_commit.run_tests is False
+
+
+def test_load_config_without_hooks_section_is_backwards_compatible(tmp_path: Path) -> None:
+    config_path = tmp_path / ".harness" / "harness.toml"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text('[harness]\nversion = "0.1.0"\n', encoding="utf-8")
+
+    loaded = load_config(config_path)
+    assert loaded.hooks.pre_commit.run_lint is True
+    assert loaded.hooks.pre_commit.run_tests is True
