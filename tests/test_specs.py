@@ -20,6 +20,7 @@ def test_spec_lifecycle_creates_draft_and_transitions_to_approved(tmp_path: Path
     assert active.status == "approved"
     assert "src/saarthi/" in active.target_files
 
+
 def test_extracts_target_files_from_markdown_table_and_bullets(tmp_path: Path) -> None:
     specs_dir = tmp_path / ".harness" / "specs"
     bundle = create_spec_bundle(specs_dir, slug="pokedex", title="Pokedex")

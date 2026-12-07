@@ -125,5 +125,5 @@ def get_active_spec(specs_dir: Path) -> ActiveSpec | None:
         plan_path = spec_dir / "plan.md"
         plan_text = plan_path.read_text(encoding="utf-8") if plan_path.is_file() else ""
         targets = sorted(set([*_extract_target_files(spec_text), *_extract_target_files(plan_text)]))
-        return ActiveSpec(slug=spec_dir.name, spec_path=spec_path, target_files=targets, status='approved')
+        return ActiveSpec(slug=spec_dir.name, spec_path=spec_path, target_files=targets, status="approved")
     return None
