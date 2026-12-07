@@ -1,11 +1,17 @@
 # Python-generated files
 __pycache__/
-*.py[oc]
+*.py[ocd]
 build/
 dist/
 wheels/
 *.egg-info
 .mypy_cache
+.pytest_cache/
+.ruff_cache/
+.coverage
+.harness/metrics.jsonl
+.gemini/telemetry.log
+*.log
 
 # Virtual environments
 .venv
