@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-typecheck:
+    name: Lint, Format & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked --dev
+      - name: Ruff Lint
+        run: uv run ruff check .
+      - name: Ruff Format Check
+        run: uv run ruff format --check .
+      - name: Mypy Strict Typecheck
+        run: uv run mypy src
+
+  test-matrix:
+    name: Pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - run: uv sync --locked --dev
+      - name: Run Unit & Integration Tests
+        run: uv run pytest --cov=saarthi --cov-report=term-missing --cov-fail-under=85
+
+  build-wheel-smoke:
+    name: Verify Wheel & Core Assets
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck, test-matrix]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Build Sdist & Wheel
+        run: uv build
+      - name: Verify Bundled Markers & CLI Entrypoint
+        run: |
+          python -c "
+          import zipfile, glob
+          wheel = glob.glob('dist/*.whl')[0]
+          with zipfile.ZipFile(wheel) as zf:
+              names = zf.namelist()
+              assert 'saarthi/py.typed' in names, 'Missing py.typed marker in wheel'
+              print('Wheel contents verified:', len(names), 'files')
+          "
+          uv tool install --from dist/*.whl saarthi
+          saarthi version
