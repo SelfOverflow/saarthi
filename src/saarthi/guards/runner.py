@@ -1,3 +1,4 @@
+import os
 import shlex
 import subprocess
 from pathlib import Path
@@ -15,6 +16,18 @@ from saarthi.guards.models import GateVerdict
 from saarthi.guards.privacy_guard import check_privacy_and_logs
 from saarthi.privacy import mask_text
 from saarthi.specs import get_active_spec
+
+_GIT_HOOK_ENV_VARS = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_PREFIX",
+    }
+)
 
 
 def _fail(files_count: int, lines_count: int, reason: str, spec_slug: str = "") -> GateVerdict:
@@ -42,9 +55,7 @@ def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) ->
 
         # 0. Hard-Block security.blocked_paths regardless of exempt_paths or spec Target Files
         blocked = [
-            c.path
-            for c in staged_changes
-            if c.status != "D" and matches_any(c.path, config.security.blocked_paths)
+            c.path for c in staged_changes if c.status != "D" and matches_any(c.path, config.security.blocked_paths)
         ]
         if blocked:
             return _fail(
@@ -59,9 +70,7 @@ def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) ->
         touched_paths = changed
         files_count, lines_count = get_diff_stats(cwd, exclude_patterns=exempt)
 
-    non_exempt_paths: set[str] = {
-        f for f in changed if not f.startswith(".harness/") and not matches_any(f, exempt)
-    }
+    non_exempt_paths: set[str] = {f for f in changed if not f.startswith(".harness/") and not matches_any(f, exempt)}
     if staged_changes:
         for change in staged_changes:
             if (
@@ -134,6 +143,7 @@ def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) ->
     # 4. Path-Scoped Polyglot Language Lint & Test Gates
     run_lint = config.hooks.pre_commit.run_lint if staged else True
     run_tests = config.hooks.pre_commit.run_tests if staged else True
+    cmd_env = {k: v for k, v in os.environ.items() if k not in _GIT_HOOK_ENV_VARS}
 
     for profile in config.commands:
         if not any(matches_any(f, profile.paths) for f in touched_paths):
@@ -150,6 +160,7 @@ def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) ->
                 proc = subprocess.run(
                     argv,
                     cwd=cwd,
+                    env=cmd_env,
                     capture_output=True,
                     text=True,
                 )

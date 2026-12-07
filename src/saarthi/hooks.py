@@ -7,12 +7,7 @@ from saarthi.guards.git_utils import GitRepoError, ensure_git_repo
 
 SAARTHI_HOOK_MARKER = "# saarthi-managed: pre-commit"
 
-PRE_COMMIT_HOOK_SCRIPT = (
-    "#!/usr/bin/env sh\n"
-    f"{SAARTHI_HOOK_MARKER}\n"
-    "set -eu\n"
-    "exec saarthi verify --staged\n"
-)
+PRE_COMMIT_HOOK_SCRIPT = f"#!/usr/bin/env sh\n{SAARTHI_HOOK_MARKER}\nset -eu\nexec saarthi verify --staged\n"
 
 
 class HookError(RuntimeError):
@@ -85,9 +80,7 @@ def uninstall_pre_commit_hook(repo_root: Path, *, force: bool = False) -> Path |
     if not hook_path.exists() and not hook_path.is_symlink():
         return None
     if not _is_saarthi_managed_hook(hook_path) and not force:
-        raise HookError(
-            f"Pre-commit hook at {hook_path} is not managed by Saarthi. Re-run with --force to remove."
-        )
+        raise HookError(f"Pre-commit hook at {hook_path} is not managed by Saarthi. Re-run with --force to remove.")
     try:
         os.unlink(hook_path)
     except OSError as exc:

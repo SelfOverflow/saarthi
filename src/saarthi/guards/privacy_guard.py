@@ -30,7 +30,7 @@ def _find_python_log_leaks(source: str, sensitive_fields: set[str]) -> list[str]
     """AST-scan Python source for logger.*/print() calls referencing sensitive field names."""
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError):
+    except SyntaxError, ValueError:
         return []
 
     findings: list[str] = []

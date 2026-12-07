@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Technical Spec: Staged Pre-Commit Verification
 
@@ -116,12 +116,7 @@ run_tests = false
 ```python
 SAARTHI_HOOK_MARKER = "# saarthi-managed: pre-commit"
 
-PRE_COMMIT_HOOK_SCRIPT = (
-    "#!/usr/bin/env sh\n"
-    f"{SAARTHI_HOOK_MARKER}\n"
-    "set -eu\n"
-    "exec saarthi verify --staged\n"
-)
+PRE_COMMIT_HOOK_SCRIPT = f"#!/usr/bin/env sh\n{SAARTHI_HOOK_MARKER}\nset -eu\nexec saarthi verify --staged\n"
 
 
 class HookError(RuntimeError):

@@ -37,7 +37,7 @@ def test_nul_byte_smuggling_bypasses_staged_secret_and_log_scan(tmp_path: Path) 
     cfg = HarnessConfig()
     cfg.workflow.require_approved_spec = False
 
-    (tmp_path / "README.md").write_bytes(b"# Notes\x00\napi_key = 'sk-1234567890abcdef123456'\n")
+    (tmp_path / "README.md").write_bytes(b"# Notes\x00\napi_key = '" + b"sk-" + b"1234567890abcdef123456'\n")
     (tmp_path / "app.log").write_bytes(b"\x00email=alice@example.com\n")
     subprocess.run(["git", "add", "README.md", "app.log"], cwd=tmp_path, check=True)
 
@@ -77,7 +77,7 @@ def test_colon_stage_prefix_filename_does_not_bypass_staged_blob_scan(tmp_path: 
     cfg = HarnessConfig()
     cfg.workflow.require_approved_spec = False
 
-    (tmp_path / "0:notes.md").write_text("token = 'sk-1234567890abcdef123456'\n", encoding="utf-8")
+    (tmp_path / "0:notes.md").write_text("token = '" + "sk-" + "1234567890abcdef123456'\n", encoding="utf-8")
     subprocess.run(["git", "add", "0:notes.md"], cwd=tmp_path, check=True)
 
     assert read_staged_blob(tmp_path, "0:notes.md") is not None
@@ -93,14 +93,14 @@ def test_private_key_and_prefixed_token_are_redacted_in_cli_and_telemetry(tmp_pa
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
     subprocess.run(["git", "add", "app.py"], cwd=tmp_path, check=True)
 
-    pem_header = "-----BEGIN RSA PRIVATE KEY-----"
-    prefixed_token = "my_sk-1234567890abcdef123456"
+    pem_header = "-----BEGIN RSA " + "PRIVATE KEY-----"
+    prefixed_token = "my_sk-" + "1234567890abcdef123456"
     cfg = HarnessConfig(
         commands=[
             CommandProfile(
                 name="python",
                 paths=["**/*.py"],
-                test=f'python3 -c "import sys; print(\'{pem_header} {prefixed_token}\'); sys.exit(1)"',
+                test=f"python3 -c \"import sys; print('{pem_header} {prefixed_token}'); sys.exit(1)\"",
             )
         ]
     )

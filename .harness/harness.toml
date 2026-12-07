@@ -67,6 +67,22 @@ format = "uv run ruff check --fix {changed_files}"
 lint = "uv run ruff check ."
 test = "uv run pytest -q"
 
+[[commands]]
+name = "python-format"
+paths = [
+    "**/*.py",
+    "pyproject.toml",
+]
+lint = "uv run ruff format --check ."
+
+[[commands]]
+name = "python-typecheck"
+paths = [
+    "**/*.py",
+    "pyproject.toml",
+]
+lint = "uv run mypy src"
+
 [skills]
 enabled = [
     "minimal-diff",
@@ -107,3 +123,7 @@ project = "agent-harness"
 endpoint = "https://api.smith.langchain.com/otel"
 api_key_env = "LANGSMITH_API_KEY"
 redact_payloads = true
+
+[hooks.pre_commit]
+run_lint = true
+run_tests = true
