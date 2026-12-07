@@ -64,6 +64,8 @@ class WorkflowConfig(BaseModel):
             ".claude/**",
             ".gemini/**",
             ".agents/**",
+            "*.md",
+            "**/*.md",
         ]
     )
 

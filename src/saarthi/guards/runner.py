@@ -9,6 +9,15 @@ from saarthi.guards.models import GateVerdict
 from saarthi.guards.privacy_guard import check_privacy_and_logs
 from saarthi.specs import get_active_spec
 
+LOCKFILE_PATTERNS = [
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "uv.lock",
+    "poetry.lock",
+    "Cargo.lock",
+    "go.sum",
+]
 
 def _matches_any(path: str, patterns: list[str]) -> bool:
     return any(fnmatch(path, pat) or path.startswith(pat.rstrip("/")) for pat in patterns)
@@ -17,7 +26,8 @@ def _matches_any(path: str, patterns: list[str]) -> bool:
 def run_all_guards(cwd: Path, config: HarnessConfig) -> GateVerdict:
     """Execute spec-scope, diff-budget, privacy, and path-scoped language checks."""
     changed = get_changed_files(cwd)
-    files_count, lines_count = get_diff_stats(cwd)
+    diff_excludes = [*config.workflow.exempt_paths, *LOCKFILE_PATTERNS]
+    files_count, lines_count = get_diff_stats(cwd, exclude_patterns=diff_excludes)
 
     if not changed:
         return GateVerdict(passed=True)
