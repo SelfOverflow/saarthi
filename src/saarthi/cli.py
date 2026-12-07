@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -8,6 +9,7 @@ from saarthi.guards.runner import run_all_guards
 from saarthi.privacy import install_pii_masking
 from saarthi.specs import approve_spec, create_spec_bundle
 from saarthi.sync import sync_workspace
+from saarthi.telemetry.router import emit_verification_telemetry, summarize_metrics
 
 install_pii_masking()
 
@@ -50,9 +52,23 @@ def init(repo: RepoOption = Path(".")) -> None:
 
 
 @app.command()
-def sync(repo: RepoOption = Path(".")) -> None:
+def sync(
+    repo: RepoOption = Path("."),
+    langsmith: Annotated[bool, typer.Option("--langsmith", help="Enable redacted LangSmith OTLP export")] = False,
+    local: Annotated[bool, typer.Option("--local", help="Switch telemetry back to local-only mode")] = False,
+) -> None:
     """Re-render CLI adapters from `.harness/harness.toml`."""
     root = repo.resolve()
+    config_path = root / ".harness" / "harness.toml"
+    if langsmith or local:
+        cfg = load_config(config_path)
+        if langsmith:
+            cfg.observability.mode = "dual"
+            cfg.observability.langsmith.enabled = True
+        elif local:
+            cfg.observability.mode = "local"
+            cfg.observability.langsmith.enabled = False
+        save_config(cfg, config_path)
     sync_workspace(root)
     typer.echo("Synchronized CLI adapters and lockfile.")
 
@@ -108,9 +124,28 @@ def verify(repo: RepoOption = Path(".")) -> None:
     if not config_path.exists():
         typer.echo("No .harness/harness.toml found; skipping verification.")
         raise typer.Exit(code=0)
+
     cfg = load_config(config_path)
+    start = time.perf_counter()
     verdict = run_all_guards(root, cfg)
+    duration_ms = int((time.perf_counter() - start) * 1000)
+    emit_verification_telemetry(root, cfg, verdict, duration_ms=duration_ms)
+
     if not verdict.passed:
         typer.echo(verdict.reason, err=True)
         raise typer.Exit(code=2)
     typer.echo(f"saarthi verify passed ({verdict.files_changed} files, {verdict.lines_changed} lines).")
+
+
+@app.command()
+def stats(repo: RepoOption = Path(".")) -> None:
+    """Display local governance and verification metrics."""
+    root = repo.resolve()
+    cfg = load_config(root / ".harness" / "harness.toml")
+    summary = summarize_metrics(root / cfg.observability.local.metrics_file)
+    typer.echo(
+        f"Total verify runs: {summary.total_runs} | "
+        f"Pass rate: {summary.pass_rate}% | "
+        f"Avg files: {summary.avg_files_changed} | "
+        f"Avg lines: {summary.avg_lines_changed}"
+    )
