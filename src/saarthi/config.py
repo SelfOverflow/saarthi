@@ -10,11 +10,14 @@ from saarthi.privacy import DEFAULT_SENSITIVE_FIELDS
 AdapterName = Literal["claude", "gemini", "agy", "codex"]
 AttackTrack = Literal["security", "logic"]
 
+
 def _default_adapters() -> list[AdapterName]:
     return ["claude", "gemini", "agy", "codex"]
 
+
 def _default_attack_tracks() -> list[AttackTrack]:
     return ["logic", "security"]
+
 
 class HarnessMeta(BaseModel):
     version: str = "0.1.0"
@@ -41,13 +44,9 @@ class SecurityConfig(BaseModel):
             "**/fixtures/*sensitive*",
         ]
     )
-    sensitive_fields: list[str] = Field(
-        default_factory=lambda: sorted(DEFAULT_SENSITIVE_FIELDS)
-    )
+    sensitive_fields: list[str] = Field(default_factory=lambda: sorted(DEFAULT_SENSITIVE_FIELDS))
     scan_existing_logs: bool = True
-    log_globs: list[str] = Field(
-        default_factory=lambda: ["**/*.log", ".harness/*.jsonl", ".gemini/*.log"]
-    )
+    log_globs: list[str] = Field(default_factory=lambda: ["**/*.log", ".harness/*.jsonl", ".gemini/*.log"])
 
 
 class WorkflowConfig(BaseModel):
@@ -60,15 +59,11 @@ class WorkflowConfig(BaseModel):
 class MinimalDiffConfig(BaseModel):
     max_files: int = 6
     max_lines: int = 250
-    protected_paths: list[str] = Field(
-        default_factory=lambda: ["migrations/**", "terraform/**", "**/schema.graphql"]
-    )
+    protected_paths: list[str] = Field(default_factory=lambda: ["migrations/**", "terraform/**", "**/schema.graphql"])
 
 
 class SkillsConfig(BaseModel):
-    enabled: list[str] = Field(
-        default_factory=lambda: ["minimal-diff", "tdd-feature", "pii-safe-logs"]
-    )
+    enabled: list[str] = Field(default_factory=lambda: ["minimal-diff", "tdd-feature", "pii-safe-logs"])
     minimal_diff: MinimalDiffConfig = Field(default_factory=MinimalDiffConfig)
     custom: dict[str, dict[str, object]] = Field(default_factory=dict)
 

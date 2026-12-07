@@ -4,9 +4,7 @@ from pathlib import Path
 
 def get_changed_files(cwd: Path) -> list[str]:
     """Return all tracked modified/staged files plus untracked non-ignored files."""
-    tracked = subprocess.check_output(
-        ["git", "diff", "--name-only", "HEAD"], cwd=cwd, text=True
-    ).splitlines()
+    tracked = subprocess.check_output(["git", "diff", "--name-only", "HEAD"], cwd=cwd, text=True).splitlines()
     untracked = subprocess.check_output(
         ["git", "ls-files", "--others", "--exclude-standard"], cwd=cwd, text=True
     ).splitlines()

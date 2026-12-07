@@ -37,15 +37,11 @@ def _find_python_log_leaks(source: str, sensitive_fields: set[str]) -> list[str]
         for arg in node.args:
             for sub in ast.walk(arg):
                 if isinstance(sub, ast.Name) and sub.id.lower() in sensitive_fields:
-                    findings.append(
-                        f"Line {node.lineno}: `{func_name}` logs sensitive identifier `{sub.id}`"
-                    )
+                    findings.append(f"Line {node.lineno}: `{func_name}` logs sensitive identifier `{sub.id}`")
     return findings
 
 
-def check_privacy_and_logs(
-    cwd: Path, changed_files: list[str], security: SecurityConfig
-) -> str | None:
+def check_privacy_and_logs(cwd: Path, changed_files: list[str], security: SecurityConfig) -> str | None:
     """Check modified files for secret/PII log leaks and scan existing logs on disk."""
     sensitive = {f.lower() for f in security.sensitive_fields}
     violations: list[str] = []
@@ -69,9 +65,7 @@ def check_privacy_and_logs(
                 content = log_file.read_text(encoding="utf-8", errors="ignore")
                 for rx in TEXT_REDACTION_PATTERNS:
                     if rx.search(content):
-                        violations.append(
-                            f"{log_file.relative_to(cwd)}: unmasked PII/token found in log file"
-                        )
+                        violations.append(f"{log_file.relative_to(cwd)}: unmasked PII/token found in log file")
                         break
 
     if violations:

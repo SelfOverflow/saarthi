@@ -11,10 +11,7 @@ from saarthi.specs import get_active_spec
 
 
 def _matches_any(path: str, patterns: list[str]) -> bool:
-    return any(
-        fnmatch(path, pat) or path.startswith(pat.rstrip("/"))
-        for pat in patterns
-    )
+    return any(fnmatch(path, pat) or path.startswith(pat.rstrip("/")) for pat in patterns)
 
 
 def run_all_guards(cwd: Path, config: HarnessConfig) -> GateVerdict:
@@ -27,9 +24,7 @@ def run_all_guards(cwd: Path, config: HarnessConfig) -> GateVerdict:
 
     # Filter out harness metadata and exempt documentation paths
     non_exempt = [
-        f
-        for f in changed
-        if not f.startswith(".harness/") and not _matches_any(f, config.workflow.exempt_paths)
+        f for f in changed if not f.startswith(".harness/") and not _matches_any(f, config.workflow.exempt_paths)
     ]
 
     # 1. Spec & Scope Gate
