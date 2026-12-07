@@ -11,10 +11,7 @@ from saarthi.specs import get_active_spec
 
 
 def _matches_any(path: str, patterns: list[str]) -> bool:
-    return any(
-        fnmatch(path, pat) or path.startswith(pat.rstrip("/"))
-        for pat in patterns
-    )
+    return any(fnmatch(path, pat) or path.startswith(pat.rstrip("/")) for pat in patterns)
 
 
 def run_all_guards(cwd: Path, config: HarnessConfig) -> GateVerdict:
@@ -26,11 +23,7 @@ def run_all_guards(cwd: Path, config: HarnessConfig) -> GateVerdict:
     if not changed:
         return GateVerdict(passed=True)
 
-    non_exempt = [
-        f
-        for f in changed
-        if not f.startswith(".harness/") and not _matches_any(f, exempt)
-    ]
+    non_exempt = [f for f in changed if not f.startswith(".harness/") and not _matches_any(f, exempt)]
 
     # 1. Spec & Scope Gate
     active_spec = get_active_spec(cwd / config.workflow.specs_dir)
@@ -45,22 +38,18 @@ def run_all_guards(cwd: Path, config: HarnessConfig) -> GateVerdict:
     spec_slug = active_spec.slug if active_spec else ""
 
     if non_exempt and active_spec and config.workflow.enforce_spec_file_scope:
-        undeclared = [
-            f for f in non_exempt if not _matches_any(f, active_spec.target_files)
-        ]
+        undeclared = [f for f in non_exempt if not _matches_any(f, active_spec.target_files)]
         if undeclared:
             return GateVerdict(
                 passed=False,
                 files_changed=files_count,
                 lines_changed=lines_count,
-                spec_slug=spec_slug if spec_slug else '',
+                spec_slug=spec_slug if spec_slug else "",
                 reason=f"[spec-gate] Undeclared files modified: {', '.join(undeclared)}",
             )
 
     # 2. Minimal-Diff & Protected-Paths Gate
-    protected = [
-        f for f in changed if _matches_any(f, config.skills.minimal_diff.protected_paths)
-    ]
+    protected = [f for f in changed if _matches_any(f, config.skills.minimal_diff.protected_paths)]
     if protected:
         return GateVerdict(
             passed=False,
