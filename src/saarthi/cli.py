@@ -5,6 +5,7 @@ from typing import Annotated
 import typer
 
 from saarthi.config import HarnessConfig, detect_language_profiles, load_config, save_config
+from saarthi.evals.worktree_runner import load_eval_suite, run_eval_suite
 from saarthi.guards.runner import run_all_guards
 from saarthi.privacy import install_pii_masking
 from saarthi.specs import approve_spec, create_spec_bundle
@@ -149,3 +150,35 @@ def stats(repo: RepoOption = Path(".")) -> None:
         f"Avg files: {summary.avg_files_changed} | "
         f"Avg lines: {summary.avg_lines_changed}"
     )
+
+
+@app.command("eval")
+def run_evals(
+    repo: RepoOption = Path("."),
+    evals_file: Annotated[
+        Path | None,
+        typer.Option("--evals-file", help="Path to evals.yaml (defaults to .harness/evals.yaml)"),
+    ] = None,
+    agent_cmd: Annotated[
+        str | None,
+        typer.Option("--agent-cmd", help="Override agent command template, e.g. 'gemini -p \"{prompt}\"'"),
+    ] = None,
+) -> None:
+    """Run golden benchmark tasks in isolated git worktrees and grade with saarthi guards."""
+    root = repo.resolve()
+    target_yaml = evals_file or (root / ".harness" / "evals.yaml")
+    if not target_yaml.is_file():
+        typer.echo(f"No eval suite found at {target_yaml}", err=True)
+        raise typer.Exit(code=2)
+
+    suite = load_eval_suite(target_yaml)
+    report = run_eval_suite(root, suite, agent_command_override=agent_cmd)
+    for item in report.results:
+        status = "PASS" if item.verdict.passed else "FAIL"
+        typer.echo(f"[{status}] {item.task_id} ({item.duration_ms}ms)")
+        if not item.verdict.passed and item.verdict.reason:
+            typer.echo(f"       {item.verdict.reason}")
+
+    typer.echo(f"Eval summary: {report.passed}/{report.total} passed.")
+    if report.passed < report.total:
+        raise typer.Exit(code=2)
