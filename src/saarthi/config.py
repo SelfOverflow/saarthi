@@ -55,17 +55,20 @@ class WorkflowConfig(BaseModel):
     enforce_spec_file_scope: bool = True
     exempt_paths: list[str] = Field(
         default_factory=lambda: [
+            "*.md",
+            "**/*.md",
             "docs/**",
-            "README.md",
-            "CLAUDE.md",
-            "GEMINI.md",
-            "AGENTS.md",
             ".geminiignore",
             ".claude/**",
             ".gemini/**",
             ".agents/**",
-            "*.md",
-            "**/*.md",
+            "package-lock.json",
+            "yarn.lock",
+            "pnpm-lock.yaml",
+            "uv.lock",
+            "poetry.lock",
+            "Cargo.lock",
+            "go.sum",
         ]
     )
 
