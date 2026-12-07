@@ -40,8 +40,19 @@ def test_sync_renders_adapters_and_respects_local_skill_override(tmp_path: Path)
     assert 'decision = "deny"' in gemini_policy
     assert (tmp_path / ".gemini" / "agents" / "adversarial-breaker.md").exists()
 
-    # 3. Agy adapter checks
-    assert (tmp_path / ".agents" / "workflows" / "red-team.md").exists()
+    # 3. Agy adapter checks (workflows, agents, and skills all render into `.agents/skills/*/SKILL.md`)
+    assert not (tmp_path / ".agents" / "workflows").exists()
+    assert (tmp_path / ".agents" / "skills" / "red-team" / "SKILL.md").exists()
+    assert (tmp_path / ".agents" / "skills" / "adversarial-breaker" / "SKILL.md").exists()
+    assert (tmp_path / ".agents" / "skills" / "ponytail" / "SKILL.md").exists()
+
+    agy_ponytail = (tmp_path / ".agents" / "skills" / "ponytail" / "SKILL.md").read_text(encoding="utf-8")
+    assert "name: ponytail" in agy_ponytail
+    assert "Limit lines to 123." in agy_ponytail
+
+    agy_settings = json.loads((tmp_path / ".agents" / "settings.json").read_text(encoding="utf-8"))
+    assert agy_settings["hooks"]["AfterAgent"][0]["hooks"][0]["command"] == "saarthi verify"
+
     assert (tmp_path / "AGENTS.md").exists()
     assert (tmp_path / ".harness" / ".lock.json").exists()
 

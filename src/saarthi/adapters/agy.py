@@ -1,10 +1,48 @@
+import hashlib
+import json
+import re
 from pathlib import Path
 
 from saarthi.config import HarnessConfig
-from saarthi.renderer import write_managed_file
 
 
-def render_agy_adapter(
+def _record_file(repo_root: Path, target: Path, content: str, lock: dict[str, str]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    rel = target.relative_to(repo_root).as_posix()
+    lock[rel] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _normalize_skill_markdown(raw_text: str, fallback_name: str) -> tuple[str, str]:
+    """Ensure YAML frontmatter has valid `name` and `description` fields for `agy`."""
+    lines = raw_text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        first_heading = next(
+            (ln.lstrip("# ").strip() for ln in lines if ln.strip().startswith("#")),
+            f"Run {fallback_name}",
+        )
+        rendered = f"---\nname: {fallback_name}\ndescription: {first_heading}\n---\n\n{raw_text.strip()}\n"
+        return fallback_name, rendered
+
+    meta: dict[str, str] = {}
+    end_idx = 0
+    for idx in range(1, len(lines)):
+        line = lines[idx].strip()
+        if line == "---":
+            end_idx = idx
+            break
+        if ":" in line:
+            key, val = line.split(":", 1)
+            meta[key.strip().lower()] = val.strip().strip("\"'")
+
+    body = "\n".join(lines[end_idx + 1 :]).strip()
+    name = meta.get("name") or fallback_name
+    description = meta.get("description") or f"Run {name}"
+    rendered = f"---\nname: {name}\ndescription: {description}\n---\n\n{body}\n"
+    return name, rendered
+
+
+def sync_antigravity_skills(
     repo_root: Path,
     config: HarnessConfig,
     skills: dict[str, str],
@@ -13,20 +51,43 @@ def render_agy_adapter(
     root_md: str,
     lock: dict[str, str],
 ) -> None:
-    write_managed_file(repo_root, "AGENTS.md", root_md, lock)
+    """Render AGENTS.md, `.agents/skills/*/SKILL.md`, and `.agents/settings.json` for `agy`."""
+    # 1. Root instructions
+    _record_file(repo_root, repo_root / "AGENTS.md", root_md, lock)
 
-    blocked_list = "\n".join(f"- `{pat}`" for pat in config.security.blocked_paths)
-    sec_rule = (
-        "# Security & Zero-PII Isolation\n\n"
-        "Never read, grep, or inspect any of these blocked paths:\n"
-        f"{blocked_list}\n\n"
-        "Before concluding any turn, run `saarthi verify`.\n"
+    # 2. Merge skills, agents, and workflows into `.agents/skills/<name>/SKILL.md`
+    combined: dict[str, str] = {**skills, **agents, **workflows}
+    skills_dir = repo_root / ".agents" / "skills"
+
+    for raw_key, raw_md in combined.items():
+        stem = re.sub(r"[^a-z0-9-]+", "-", Path(raw_key).stem.lower()).strip("-")
+        skill_name, rendered_md = _normalize_skill_markdown(raw_md, fallback_name=stem)
+        target = skills_dir / skill_name / "SKILL.md"
+        _record_file(repo_root, target, rendered_md, lock)
+
+    # 3. Lifecycle hook & permissions in `.agents/settings.json`
+    settings = {
+        "hooks": {
+            "AfterAgent": [
+                {
+                    "matcher": "*",
+                    "hooks": [
+                        {
+                            "name": "saarthi-verify",
+                            "type": "command",
+                            "command": "saarthi verify",
+                        }
+                    ],
+                }
+            ]
+        },
+        "permissions": {
+            "deny": config.security.blocked_paths,
+        },
+    }
+    _record_file(
+        repo_root,
+        repo_root / ".agents" / "settings.json",
+        json.dumps(settings, indent=2) + "\n",
+        lock,
     )
-    write_managed_file(repo_root, ".agents/rules/security.md", sec_rule, lock)
-
-    for name, content in skills.items():
-        write_managed_file(repo_root, f".agents/skills/{name}/SKILL.md", content, lock)
-    for name, content in agents.items():
-        write_managed_file(repo_root, f".agents/agents/{name}.md", content, lock)
-    for name, content in workflows.items():
-        write_managed_file(repo_root, f".agents/workflows/{name}.md", content, lock)

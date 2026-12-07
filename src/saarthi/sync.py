@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from saarthi.adapters.agy import render_agy_adapter
+from saarthi.adapters.agy import sync_antigravity_skills
 from saarthi.adapters.claude import render_claude_adapter
 from saarthi.adapters.gemini import render_gemini_adapter
 from saarthi.config import load_config
@@ -28,6 +28,6 @@ def sync_workspace(repo_root: Path, user_harness_dir: Path | None = None) -> Non
     if "gemini" in config.harness.adapters:
         render_gemini_adapter(repo_root, config, skills, agents, workflows, root_md, lock)
     if "agy" in config.harness.adapters:
-        render_agy_adapter(repo_root, config, skills, agents, workflows, root_md, lock)
+        sync_antigravity_skills(repo_root, config, skills, agents, workflows, root_md, lock)
 
     save_lockfile(repo_root, lock)
