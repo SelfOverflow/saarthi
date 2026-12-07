@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(.env*)",
+      "Grep(.env*)",
+      "Bash(cat *.env**)",
+      "Read(**/.env*)",
+      "Grep(**/.env*)",
+      "Bash(cat ***/.env**)",
+      "Read(**/secrets/**)",
+      "Grep(**/secrets/**)",
+      "Bash(cat ***/secrets/***)",
+      "Read(**/*.pem)",
+      "Grep(**/*.pem)",
+      "Bash(cat ***/*.pem*)",
+      "Read(**/*.key)",
+      "Grep(**/*.key)",
+      "Bash(cat ***/*.key*)",
+      "Read(**/*.sqlite*)",
+      "Grep(**/*.sqlite*)",
+      "Bash(cat ***/*.sqlite**)",
+      "Read(**/fixtures/*sensitive*)",
+      "Grep(**/fixtures/*sensitive*)",
+      "Bash(cat ***/fixtures/*sensitive**)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "saarthi verify"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,109 @@
+[harness]
+version = "0.1.0"
+adapters = [
+    "claude",
+    "gemini",
+    "agy",
+    "codex",
+]
+
+[security]
+blocked_paths = [
+    ".env*",
+    "**/.env*",
+    "**/secrets/**",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.sqlite*",
+    "**/fixtures/*sensitive*",
+]
+sensitive_fields = [
+    "address",
+    "api_key",
+    "authorization",
+    "dob",
+    "email",
+    "first_name",
+    "full_name",
+    "last_name",
+    "mrn",
+    "password",
+    "patient_id",
+    "phone",
+    "secret",
+    "ssn",
+    "token",
+]
+scan_existing_logs = true
+log_globs = [
+    "**/*.log",
+    ".harness/*.jsonl",
+    ".gemini/*.log",
+]
+
+[workflow]
+specs_dir = ".harness/specs"
+require_approved_spec = true
+enforce_spec_file_scope = true
+exempt_paths = [
+    "docs/**",
+    "README.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "AGENTS.md",
+    ".geminiignore",
+    ".claude/**",
+    ".gemini/**",
+    ".agents/**",
+]
+
+[[commands]]
+name = "python"
+paths = [
+    "**/*.py",
+    "pyproject.toml",
+]
+format = "uv run ruff check --fix {changed_files}"
+lint = "uv run ruff check ."
+test = "uv run pytest -q"
+
+[skills]
+enabled = [
+    "minimal-diff",
+    "tdd-feature",
+    "pii-safe-logs",
+]
+
+[skills.minimal_diff]
+max_files = 6
+max_lines = 250
+protected_paths = [
+    "migrations/**",
+    "terraform/**",
+    "**/schema.graphql",
+]
+
+[skills.custom]
+
+[adversarial]
+enabled = true
+mode = "on-demand"
+attack_tracks = [
+    "logic",
+    "security",
+]
+exploit_tests_dir = "tests/adversarial"
+
+[observability]
+mode = "local"
+
+[observability.local]
+metrics_file = ".harness/metrics.jsonl"
+otlp_endpoint = ""
+
+[observability.langsmith]
+enabled = false
+project = "agent-harness"
+endpoint = "https://api.smith.langchain.com/otel"
+api_key_env = "LANGSMITH_API_KEY"
+redact_payloads = true

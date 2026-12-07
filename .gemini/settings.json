@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "AfterAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "saarthi-verify",
+            "type": "command",
+            "command": "saarthi verify"
+          }
+        ]
+      }
+    ]
+  }
+}

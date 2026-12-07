@@ -1,0 +1,41 @@
+[[rule]]
+toolName = ["read_file", "grep_search"]
+argsPattern = ".env*"
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = ["read_file", "grep_search"]
+argsPattern = "**/.env*"
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = ["read_file", "grep_search"]
+argsPattern = "**/secrets/**"
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = ["read_file", "grep_search"]
+argsPattern = "**/*.pem"
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = ["read_file", "grep_search"]
+argsPattern = "**/*.key"
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = ["read_file", "grep_search"]
+argsPattern = "**/*.sqlite*"
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = ["read_file", "grep_search"]
+argsPattern = "**/fixtures/*sensitive*"
+decision = "deny"
+priority = 100

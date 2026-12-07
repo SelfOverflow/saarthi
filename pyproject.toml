@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-saarthi = "saarthi:main"
+saarthi = "saarthi.cli:app"
 
 [build-system]
 requires = ["hatchling"]
