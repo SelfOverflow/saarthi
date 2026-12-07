@@ -1,0 +1,35 @@
+[project]
+name = "saarthi"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Mohit Ranjan", email = "mohitr1999@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "jinja2>=3.1.6",
+    "opentelemetry-api>=1.46.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
+    "opentelemetry-sdk>=1.46.1",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "tomli-w>=1.2.0",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+saarthi = "saarthi:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261206",
+]
