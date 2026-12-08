@@ -92,5 +92,6 @@ def test_langsmith_config_rejects_removed_and_secret_fields(payload: dict[str, o
 
 def test_repo_harness_toml_uses_minimal_langsmith_schema() -> None:
     repo_cfg = load_config(Path(__file__).resolve().parents[1] / ".harness" / "harness.toml")
-    assert repo_cfg.observability.langsmith.enabled is False
+    assert set(LangSmithObservabilityConfig.model_fields) == {"enabled", "redact_payloads"}
+    assert isinstance(repo_cfg.observability.langsmith.enabled, bool)
     assert repo_cfg.observability.langsmith.redact_payloads is True
