@@ -111,14 +111,14 @@ attack_tracks = [
 exploit_tests_dir = "tests/adversarial"
 
 [observability]
-mode = "local"
+mode = "dual"
 
 [observability.local]
 metrics_file = ".harness/metrics.jsonl"
 otlp_endpoint = ""
 
 [observability.langsmith]
-enabled = false
+enabled = true
 redact_payloads = true
 
 [hooks.pre_commit]

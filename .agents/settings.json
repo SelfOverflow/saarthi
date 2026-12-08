@@ -1,9 +1,50 @@
 {
   "hooks": {
+    "BeforeAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "saarthi-trace-beforeagent",
+            "type": "command",
+            "command": "saarthi trace --host agy --event BeforeAgent"
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "saarthi-trace-beforetool",
+            "type": "command",
+            "command": "saarthi trace --host agy --event BeforeTool"
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "saarthi-trace-aftertool",
+            "type": "command",
+            "command": "saarthi trace --host agy --event AfterTool"
+          }
+        ]
+      }
+    ],
     "AfterAgent": [
       {
         "matcher": "*",
         "hooks": [
+          {
+            "name": "saarthi-trace-afteragent",
+            "type": "command",
+            "command": "saarthi trace --host agy --event AfterAgent"
+          },
           {
             "name": "saarthi-verify",
             "type": "command",

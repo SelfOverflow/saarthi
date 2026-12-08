@@ -1,9 +1,50 @@
 {
   "hooks": {
+    "BeforeAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "saarthi-trace-beforeagent",
+            "type": "command",
+            "command": "saarthi trace --host gemini --event BeforeAgent --json-stdout"
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "saarthi-trace-beforetool",
+            "type": "command",
+            "command": "saarthi trace --host gemini --event BeforeTool --json-stdout"
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "saarthi-trace-aftertool",
+            "type": "command",
+            "command": "saarthi trace --host gemini --event AfterTool --json-stdout"
+          }
+        ]
+      }
+    ],
     "AfterAgent": [
       {
         "matcher": "*",
         "hooks": [
+          {
+            "name": "saarthi-trace-afteragent",
+            "type": "command",
+            "command": "saarthi trace --host gemini --event AfterAgent --json-stdout"
+          },
           {
             "name": "saarthi-verify",
             "type": "command",
@@ -12,5 +53,13 @@
         ]
       }
     ]
+  },
+  "telemetry": {
+    "enabled": true,
+    "traces": true,
+    "target": "local",
+    "otlpEndpoint": "https://api.smith.langchain.com/otel",
+    "otlpProtocol": "http",
+    "logPrompts": false
   }
 }
