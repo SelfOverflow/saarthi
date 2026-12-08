@@ -62,19 +62,21 @@ def _run_git_bytes(cwd: Path, args: list[str]) -> bytes:
     return proc.stdout
 
 
+def _run_git_text(cwd: Path, args: list[str]) -> str:
+    return _run_git_bytes(cwd, args).decode("utf-8", errors="surrogateescape")
+
+
 def get_changed_files(cwd: Path) -> list[str]:
     """Return all tracked modified/staged files plus untracked non-ignored files."""
-    tracked = subprocess.check_output(["git", "diff", "--name-only", "HEAD"], cwd=cwd, text=True).splitlines()
-    untracked = subprocess.check_output(
-        ["git", "ls-files", "--others", "--exclude-standard"], cwd=cwd, text=True
-    ).splitlines()
+    tracked = _run_git_text(cwd, ["diff", "--name-only", "HEAD"]).splitlines()
+    untracked = _run_git_text(cwd, ["ls-files", "--others", "--exclude-standard"]).splitlines()
     return sorted({f.strip() for f in [*tracked, *untracked] if f.strip()})
 
 
 def get_diff_stats(cwd: Path, exclude_patterns: list[str] | None = None) -> tuple[int, int]:
     """Return (files_changed, added_plus_deleted_lines) against HEAD, excluding exempt/lock files."""
     excludes = exclude_patterns or []
-    stat = subprocess.check_output(["git", "diff", "--numstat", "HEAD"], cwd=cwd, text=True).strip()
+    stat = _run_git_text(cwd, ["diff", "--numstat", "HEAD"]).strip()
     seen: set[str] = set()
     total_lines = 0
     for row in stat.splitlines():
@@ -87,17 +89,18 @@ def get_diff_stats(cwd: Path, exclude_patterns: list[str] | None = None) -> tupl
         if added.isdigit() and deleted.isdigit():
             total_lines += int(added) + int(deleted)
 
-    untracked = subprocess.check_output(
-        ["git", "ls-files", "--others", "--exclude-standard"], cwd=cwd, text=True
-    ).splitlines()
+    untracked = _run_git_text(cwd, ["ls-files", "--others", "--exclude-standard"]).splitlines()
     for raw_path in untracked:
         filepath = raw_path.strip()
         if not filepath or filepath in seen or _is_excluded(filepath, excludes):
             continue
         seen.add(filepath)
         full_path = cwd / filepath
-        if full_path.is_file():
-            total_lines += len(full_path.read_text(encoding="utf-8", errors="ignore").splitlines())
+        if full_path.is_file() and not full_path.is_symlink():
+            try:
+                total_lines += len(full_path.read_text(encoding="utf-8", errors="ignore").splitlines())
+            except OSError:
+                continue
 
     return len(seen), total_lines
 

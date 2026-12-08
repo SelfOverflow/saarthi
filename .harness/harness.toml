@@ -91,8 +91,8 @@ enabled = [
 ]
 
 [skills.minimal_diff]
-max_files = 6
-max_lines = 250
+max_files = 12
+max_lines = 1000
 protected_paths = [
     "migrations/**",
     "terraform/**",

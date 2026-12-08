@@ -40,6 +40,7 @@ dev = [
 [tool.ruff]
 line-length = 120
 target-version = "py314"
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "S"]

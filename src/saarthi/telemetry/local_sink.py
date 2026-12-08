@@ -47,6 +47,10 @@ def record_local_metric(
 
 def summarize_metrics(metrics_path: Path) -> MetricsSummary:
     """Aggregate local JSONL telemetry into high-level governance metrics."""
+    if metrics_path.is_symlink() and not metrics_path.exists():
+        raise OSError(f"Broken metrics symlink at {metrics_path}")
+    if metrics_path.exists() and not metrics_path.is_file():
+        raise OSError(f"Metrics path is not a file: {metrics_path}")
     if not metrics_path.is_file():
         return MetricsSummary(
             total_runs=0,
@@ -60,11 +64,21 @@ def summarize_metrics(metrics_path: Path) -> MetricsSummary:
     if not lines:
         return MetricsSummary(0, 0, 0.0, 0.0, 0.0)
 
-    records = [json.loads(ln) for ln in lines]
+    records: list[dict[str, Any]] = []
+    for ln in lines:
+        r = json.loads(ln)
+        if not isinstance(r, dict) or not {"passed", "files_changed", "lines_changed"} <= r.keys():
+            raise ValueError("Invalid metrics record schema")
+        if not isinstance(r["passed"], bool) or any(
+            isinstance(r[k], bool) or not isinstance(r[k], (int, float)) for k in ("files_changed", "lines_changed")
+        ):
+            raise ValueError("Invalid metrics field types")
+        records.append(r)
+
     total = len(records)
-    passed = sum(1 for r in records if r.get("passed"))
-    avg_files = sum(int(r.get("files_changed", 0)) for r in records) / total
-    avg_lines = sum(int(r.get("lines_changed", 0)) for r in records) / total
+    passed = sum(1 for r in records if r["passed"])
+    avg_files = sum(int(r["files_changed"]) for r in records) / total
+    avg_lines = sum(int(r["lines_changed"]) for r in records) / total
     pass_rate = round((passed / total) * 100.0, 2)
     return MetricsSummary(
         total_runs=total,

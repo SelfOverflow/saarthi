@@ -1,9 +1,16 @@
+import http.client
+import importlib.metadata
+import json
+import subprocess
 import time
 import tomllib
+import urllib.error
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
+import yaml
+from jinja2 import TemplateError
 from pydantic import ValidationError
 
 from saarthi.config import HarnessConfig, detect_language_profiles, load_config, save_config
@@ -12,8 +19,8 @@ from saarthi.guards.git_utils import GitRepoError
 from saarthi.guards.runner import run_all_guards
 from saarthi.hooks import HookError, install_pre_commit_hook, uninstall_pre_commit_hook
 from saarthi.privacy import install_pii_masking, mask_text
-from saarthi.specs import approve_spec, create_spec_bundle
-from saarthi.sync import sync_workspace
+from saarthi.specs import SpecError, approve_spec, create_spec_bundle, validate_safe_name
+from saarthi.sync import SyncResult, sync_workspace
 from saarthi.telemetry.router import emit_verification_telemetry, summarize_metrics
 
 install_pii_masking()
@@ -21,10 +28,9 @@ install_pii_masking()
 app = typer.Typer(
     name="saarthi",
     help="Tool-agnostic AI coding governance, zero-PII enforcement, and 0-to-1 delivery harness.",
-    no_args_is_help=True,
 )
 spec_app = typer.Typer(help="Manage 0-to-1 requirements, specs, and plans.")
-skill_app = typer.Typer(help="Scaffold and manage custom skills.")
+skill_app = typer.Typer(help="Scaffold custom skills.")
 hook_app = typer.Typer(help="Manage Git pre-commit hooks.")
 app.add_typer(spec_app, name="spec")
 app.add_typer(skill_app, name="skill")
@@ -33,29 +39,108 @@ app.add_typer(hook_app, name="hook")
 RepoOption = Annotated[Path, typer.Option("--repo", help="Target repository path")]
 
 
+def _get_version() -> str:
+    try:
+        return importlib.metadata.version("saarthi")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.1.0"
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"saarthi {_get_version()}")
+        raise typer.Exit(code=0)
+
+
+def _group_help_callback(ctx: typer.Context) -> None:
+    if ctx.invoked_subcommand is None:
+        typer.echo(ctx.get_help())
+        raise typer.Exit(code=0)
+
+
+for _sub in (spec_app, skill_app, hook_app):
+    _sub.callback(invoke_without_command=True)(_group_help_callback)
+
+
+@app.callback(invoke_without_command=True)
+def main(
+    ctx: typer.Context,
+    version_flag: Annotated[
+        bool,
+        typer.Option("--version", "-V", callback=_version_callback, is_eager=True, help="Show version and exit."),
+    ] = False,
+) -> None:
+    """Root CLI callback for global options and default help."""
+    if ctx.invoked_subcommand is None:
+        typer.echo(ctx.get_help())
+        raise typer.Exit(code=0)
+
+
 @app.command()
 def version() -> None:
     """Print the installed saarthi version."""
-    typer.echo("saarthi 0.1.0")
+    typer.echo(f"saarthi {_get_version()}")
+
+
+def _fail(message: str, code: int = 1) -> NoReturn:
+    typer.echo(mask_text(message), err=True)
+    raise typer.Exit(code=code)
+
+
+def _resolve_repo(repo: Path) -> Path:
+    try:
+        return repo.resolve()
+    except OSError as exc:
+        _fail(f"Invalid repository path '{repo}': {exc}")
+
+
+def _check_file_path(path: Path, label: str, *, require_exists: bool = False) -> None:
+    if path.is_symlink() and not path.exists():
+        _fail(f"Invalid {label} symlink at {path}")
+    if path.exists() and not path.is_file():
+        _fail(f"{label.capitalize()} path is not a file: {path}")
+    if require_exists and not path.is_file():
+        _fail(f"Missing {label} at {path}")
+
+
+def _load_cli_config(config_path: Path) -> HarnessConfig:
+    _check_file_path(config_path, "configuration")
+    if not config_path.exists():
+        _fail(f"Missing configuration at {config_path}. Run `saarthi init` first.")
+    try:
+        return load_config(config_path)
+    except (tomllib.TOMLDecodeError, ValidationError, OSError, UnicodeDecodeError) as exc:
+        _fail(f"Invalid configuration at {config_path}: {exc}")
+
+
+def _echo_sync_summary(prefix: str, result: SyncResult) -> None:
+    rendered = ", ".join(result.rendered) or "none"
+    typer.echo(f"{prefix} (rendered adapters: {rendered}).")
+    if result.skipped:
+        typer.echo(f"Skipped unsupported adapters (not rendered): {', '.join(result.skipped)}.")
 
 
 @app.command()
 def init(repo: RepoOption = Path(".")) -> None:
-    """Initialize `.harness/` control plane and render CLI adapters."""
-    root = repo.resolve()
+    """Initialize `.harness/` control plane and render CLI adapters (claude, gemini, agy)."""
+    root = _resolve_repo(repo)
     config_path = root / ".harness" / "harness.toml"
-    if not config_path.exists():
-        cfg = HarnessConfig(commands=detect_language_profiles(root))
-        save_config(cfg, config_path)
-    instructions_path = root / ".harness" / "instructions.md"
-    if not instructions_path.exists():
-        instructions_path.parent.mkdir(parents=True, exist_ok=True)
-        instructions_path.write_text(
-            "# Repository Instructions\n\nAdd repo-specific conventions here.\n",
-            encoding="utf-8",
-        )
-    sync_workspace(root)
-    typer.echo(f"Initialized saarthi control plane in {root / '.harness'}")
+    _check_file_path(config_path, "configuration")
+    try:
+        if config_path.exists():
+            _load_cli_config(config_path)
+        else:
+            save_config(HarnessConfig(commands=detect_language_profiles(root)), config_path)
+        instructions_path = root / ".harness" / "instructions.md"
+        if not instructions_path.exists():
+            instructions_path.parent.mkdir(parents=True, exist_ok=True)
+            instructions_path.write_text(
+                "# Repository Instructions\n\nAdd repo-specific conventions here.\n", encoding="utf-8"
+            )
+        result = sync_workspace(root)
+    except (TemplateError, OSError, UnicodeDecodeError) as exc:
+        _fail(f"Initialization failed: {exc}")
+    _echo_sync_summary(f"Initialized saarthi control plane in {root / '.harness'}", result)
 
 
 @app.command()
@@ -64,20 +149,21 @@ def sync(
     langsmith: Annotated[bool, typer.Option("--langsmith", help="Enable redacted LangSmith OTLP export")] = False,
     local: Annotated[bool, typer.Option("--local", help="Switch telemetry back to local-only mode")] = False,
 ) -> None:
-    """Re-render CLI adapters from `.harness/harness.toml`."""
-    root = repo.resolve()
+    """Re-render supported CLI adapters (claude, gemini, agy) from `.harness/harness.toml`."""
+    if langsmith and local:
+        _fail("Cannot pass both --langsmith and --local.", code=2)
+    root = _resolve_repo(repo)
     config_path = root / ".harness" / "harness.toml"
-    if langsmith or local:
-        cfg = load_config(config_path)
-        if langsmith:
-            cfg.observability.mode = "dual"
-            cfg.observability.langsmith.enabled = True
-        elif local:
-            cfg.observability.mode = "local"
-            cfg.observability.langsmith.enabled = False
-        save_config(cfg, config_path)
-    sync_workspace(root)
-    typer.echo("Synchronized CLI adapters and lockfile.")
+    cfg = _load_cli_config(config_path)
+    try:
+        if langsmith or local:
+            cfg.observability.mode = "dual" if langsmith else "local"
+            cfg.observability.langsmith.enabled = langsmith
+            save_config(cfg, config_path)
+        result = sync_workspace(root)
+    except (TemplateError, OSError) as exc:
+        _fail(f"Sync failed: {exc}")
+    _echo_sync_summary("Synchronized CLI adapters and lockfile", result)
 
 
 @spec_app.command("new")
@@ -87,10 +173,22 @@ def spec_new(
     repo: RepoOption = Path("."),
 ) -> None:
     """Scaffold a new draft requirements/spec/plan bundle."""
-    root = repo.resolve()
-    cfg = load_config(root / ".harness" / "harness.toml")
-    bundle = create_spec_bundle(root / cfg.workflow.specs_dir, slug=slug, title=title)
-    typer.echo(f"Created draft spec bundle at {bundle.spec.parent}")
+    root = _resolve_repo(repo)
+    cfg = _load_cli_config(root / ".harness" / "harness.toml")
+    try:
+        bundle = create_spec_bundle(root / cfg.workflow.specs_dir, slug=slug, title=title)
+    except (SpecError, OSError) as exc:
+        _fail(str(exc))
+    bundle_dir = bundle.spec.parent
+    if not bundle.created_files:
+        typer.echo(f"Spec bundle files already exist at {bundle_dir}")
+    elif bundle.existing_files:
+        typer.echo(
+            f"Updated spec bundle at {bundle_dir} "
+            f"(created: {', '.join(bundle.created_files)}; already existed: {', '.join(bundle.existing_files)})"
+        )
+    else:
+        typer.echo(f"Created draft spec bundle at {bundle_dir}")
 
 
 @spec_app.command("approve")
@@ -99,9 +197,12 @@ def spec_approve(
     repo: RepoOption = Path("."),
 ) -> None:
     """Approve a draft spec bundle to unlock implementation."""
-    root = repo.resolve()
-    cfg = load_config(root / ".harness" / "harness.toml")
-    approve_spec(root / cfg.workflow.specs_dir, slug=slug)
+    root = _resolve_repo(repo)
+    cfg = _load_cli_config(root / ".harness" / "harness.toml")
+    try:
+        approve_spec(root / cfg.workflow.specs_dir, slug=slug)
+    except (SpecError, OSError) as exc:
+        _fail(str(exc))
     typer.echo(f"Approved spec '{slug}'")
 
 
@@ -111,16 +212,29 @@ def skill_new(
     repo: RepoOption = Path("."),
 ) -> None:
     """Scaffold a new repo-local custom skill under `.harness/skills/`."""
-    root = repo.resolve()
-    skill_dir = root / ".harness" / "skills" / name
-    skill_dir.mkdir(parents=True, exist_ok=True)
-    template = skill_dir / "SKILL.md.j2"
-    if not template.exists():
-        template.write_text(
-            f"---\nname: {name}\ndescription: Custom {name} skill.\n---\nAdd instructions for {name} here.\n",
-            encoding="utf-8",
-        )
-    typer.echo(f"Created custom skill at {template}. Add '{name}' to [skills.enabled] and run `saarthi sync`.")
+    root = _resolve_repo(repo)
+    try:
+        validate_safe_name(name, label="skill name")
+        skills_root = root / ".harness" / "skills"
+        skill_dir = skills_root / name
+        if skill_dir.resolve().parent != skills_root.resolve():
+            raise SpecError(f"Skill path escapes skills directory: {name}")
+        template = skill_dir / "SKILL.md.j2"
+        _check_file_path(template, "skill template")
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        existed = template.exists()
+        if not existed:
+            template.write_text(
+                f"---\nname: {name}\ndescription: Custom {name} skill.\n---\nAdd instructions for {name} here.\n",
+                encoding="utf-8",
+            )
+    except (SpecError, OSError) as exc:
+        _fail(str(exc))
+    prefix = "Custom skill already exists" if existed else "Created custom skill"
+    typer.echo(
+        f"{prefix} at {template}. Add '{name}' to `enabled` under `[skills]` in "
+        ".harness/harness.toml and run `saarthi sync`."
+    )
 
 
 @hook_app.command("install")
@@ -129,11 +243,11 @@ def hook_install(
     force: Annotated[bool, typer.Option("--force", help="Overwrite an existing non-Saarthi hook")] = False,
 ) -> None:
     """Install the Saarthi Git pre-commit hook (`saarthi verify --staged`)."""
+    root = _resolve_repo(repo)
     try:
-        hook_path = install_pre_commit_hook(repo.resolve(), force=force)
-    except HookError as exc:
-        typer.echo(mask_text(str(exc)), err=True)
-        raise typer.Exit(code=1) from exc
+        hook_path = install_pre_commit_hook(root, force=force)
+    except (HookError, GitRepoError, OSError) as exc:
+        _fail(str(exc))
     typer.echo(f"Installed Saarthi pre-commit hook at {hook_path}")
 
 
@@ -145,11 +259,11 @@ def hook_uninstall(
     ] = False,
 ) -> None:
     """Remove the Saarthi Git pre-commit hook."""
+    root = _resolve_repo(repo)
     try:
-        removed = uninstall_pre_commit_hook(repo.resolve(), force=force)
-    except HookError as exc:
-        typer.echo(mask_text(str(exc)), err=True)
-        raise typer.Exit(code=1) from exc
+        removed = uninstall_pre_commit_hook(root, force=force)
+    except (HookError, GitRepoError, OSError) as exc:
+        _fail(str(exc))
     if removed is None:
         typer.echo("No pre-commit hook installed.")
     else:
@@ -162,33 +276,28 @@ def verify(
     staged: Annotated[bool, typer.Option("--staged", help="Verify staged Git index changes only")] = False,
 ) -> None:
     """Run deterministic spec, diff-budget, zero-PII, and language verification gates."""
-    root = repo.resolve()
+    root = _resolve_repo(repo)
     config_path = root / ".harness" / "harness.toml"
-    if config_path.is_symlink() and not config_path.exists():
-        typer.echo(f"Invalid configuration symlink at {config_path}", err=True)
-        raise typer.Exit(code=1)
+    _check_file_path(config_path, "configuration")
     if not config_path.exists():
         typer.echo("No .harness/harness.toml found; skipping verification.")
         raise typer.Exit(code=0)
 
-    try:
-        cfg = load_config(config_path)
-    except (tomllib.TOMLDecodeError, ValidationError, OSError) as exc:
-        typer.echo(mask_text(f"Invalid configuration at {config_path}: {exc}"), err=True)
-        raise typer.Exit(code=1) from exc
+    cfg = _load_cli_config(config_path)
     start = time.perf_counter()
     try:
         verdict = run_all_guards(root, cfg, staged=staged)
-    except GitRepoError as exc:
-        typer.echo(mask_text(str(exc)), err=True)
-        raise typer.Exit(code=1) from exc
+    except (GitRepoError, OSError) as exc:
+        _fail(str(exc))
     duration_ms = int((time.perf_counter() - start) * 1000)
     mode = "staged" if staged else "working_tree"
-    emit_verification_telemetry(root, cfg, verdict, duration_ms=duration_ms, mode=mode)
+    try:
+        emit_verification_telemetry(root, cfg, verdict, duration_ms=duration_ms, mode=mode)
+    except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException, TimeoutError) as exc:
+        typer.echo(mask_text(f"Warning: telemetry emission failed: {exc}"), err=True)
 
     if not verdict.passed:
-        typer.echo(mask_text(verdict.reason), err=True)
-        raise typer.Exit(code=2)
+        _fail(verdict.reason, code=2)
     prefix = "saarthi verify (staged)" if staged else "saarthi verify"
     typer.echo(f"{prefix} passed ({verdict.files_changed} files, {verdict.lines_changed} lines).")
 
@@ -196,9 +305,12 @@ def verify(
 @app.command()
 def stats(repo: RepoOption = Path(".")) -> None:
     """Display local governance and verification metrics."""
-    root = repo.resolve()
-    cfg = load_config(root / ".harness" / "harness.toml")
-    summary = summarize_metrics(root / cfg.observability.local.metrics_file)
+    root = _resolve_repo(repo)
+    cfg = _load_cli_config(root / ".harness" / "harness.toml")
+    try:
+        summary = summarize_metrics(root / cfg.observability.local.metrics_file)
+    except (json.JSONDecodeError, ValueError, TypeError, OSError, UnicodeDecodeError) as exc:
+        _fail(f"Failed to read metrics: {exc}")
     typer.echo(
         f"Total verify runs: {summary.total_runs} | "
         f"Pass rate: {summary.pass_rate}% | "
@@ -220,19 +332,32 @@ def run_evals(
     ] = None,
 ) -> None:
     """Run golden benchmark tasks in isolated git worktrees and grade with saarthi guards."""
-    root = repo.resolve()
+    root = _resolve_repo(repo)
+    _load_cli_config(root / ".harness" / "harness.toml")
     target_yaml = evals_file or (root / ".harness" / "evals.yaml")
-    if not target_yaml.is_file():
-        typer.echo(f"No eval suite found at {target_yaml}", err=True)
-        raise typer.Exit(code=2)
+    _check_file_path(target_yaml, "eval suite", require_exists=True)
 
-    suite = load_eval_suite(target_yaml)
-    report = run_eval_suite(root, suite, agent_command_override=agent_cmd)
+    try:
+        suite = load_eval_suite(target_yaml)
+        report = run_eval_suite(root, suite, agent_command_override=agent_cmd)
+    except (
+        yaml.YAMLError,
+        ValidationError,
+        tomllib.TOMLDecodeError,
+        GitRepoError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        OSError,
+        UnicodeDecodeError,
+    ) as exc:
+        _fail(f"Eval failed: {exc}")
+
     for item in report.results:
         status = "PASS" if item.verdict.passed else "FAIL"
         typer.echo(f"[{status}] {item.task_id} ({item.duration_ms}ms)")
         if not item.verdict.passed and item.verdict.reason:
-            typer.echo(f"       {item.verdict.reason}")
+            typer.echo(f"       {mask_text(item.verdict.reason)}")
 
     typer.echo(f"Eval summary: {report.passed}/{report.total} passed.")
     if report.passed < report.total:

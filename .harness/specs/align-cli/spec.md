@@ -15,6 +15,7 @@ Align `saarthi` CLI help menus, sub-app behavior, option validation, status mess
 - `src/saarthi/guards/git_utils.py` — Route `get_changed_files()` and `get_diff_stats()` through `ensure_git_repo()` / `_run_git_text()` so non-Git directories, missing `git`, and unborn `HEAD` raise `GitRepoError`.
 - `src/saarthi/telemetry/local_sink.py` — Validate JSONL record types and required schema fields (`passed`, `files_changed`, `lines_changed`) in `summarize_metrics()`.
 - `tests/test_cli.py` — Add CLI unit/integration tests covering help menus, version flags, option/input validation, non-traceback error handling, PII masking, and exit codes.
+- `pyproject.toml` — Exclude `*.md` files from Ruff checking/formatting via `extend-exclude = ["*.md"]`.
 
 ## 3. Data & API Contracts
 

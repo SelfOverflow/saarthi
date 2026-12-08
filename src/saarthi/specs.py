@@ -2,6 +2,27 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+class SpecError(ValueError):
+    """Raised when a spec/skill identifier is invalid or a spec bundle is missing."""
+
+
+def validate_safe_name(value: str, *, label: str = "identifier") -> str:
+    """Validate that a spec or skill identifier is safe and non-traversing."""
+    if not SAFE_NAME_PATTERN.fullmatch(value):
+        raise SpecError(f"Invalid {label} '{value}': use letters, digits, '-' or '_' starting with a letter or digit.")
+    return value
+
+
+def _resolve_bundle_dir(specs_dir: Path, slug: str) -> Path:
+    validate_safe_name(slug, label="spec slug")
+    bundle_dir = specs_dir / slug
+    if bundle_dir.resolve().parent != specs_dir.resolve():
+        raise SpecError(f"Spec path escapes specs directory: {slug}")
+    return bundle_dir
+
 
 @dataclass(frozen=True)
 class SpecBundle:
@@ -9,6 +30,8 @@ class SpecBundle:
     requirements: Path
     spec: Path
     plan: Path
+    created_files: tuple[str, ...] = ()
+    existing_files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,30 +97,29 @@ def _is_approved(markdown_text: str) -> bool:
 
 
 def create_spec_bundle(specs_dir: Path, slug: str, title: str) -> SpecBundle:
-    bundle_dir = specs_dir / slug
+    bundle_dir = _resolve_bundle_dir(specs_dir, slug)
     bundle_dir.mkdir(parents=True, exist_ok=True)
-    req = bundle_dir / "requirements.md"
-    spec = bundle_dir / "spec.md"
-    plan = bundle_dir / "plan.md"
-
-    if not req.exists():
-        req.write_text(f"---\nstatus: draft\n---\n# Requirements: {title}\n", encoding="utf-8")
-    if not spec.exists():
-        spec.write_text(
-            f"---\nstatus: draft\n---\n# Technical Spec: {title}\n\n## Target Files\n"
-            "## Target Files\n"
-            "- `src/saarthi/`\n"
-            "- `tests/`\n",
-            encoding="utf-8",
-        )
-    if not plan.exists():
-        plan.write_text(f"---\nstatus: draft\n---\n# Implementation Plan: {title}\n", encoding="utf-8")
-
-    return SpecBundle(slug=slug, requirements=req, spec=spec, plan=plan)
+    req, spec, plan = bundle_dir / "requirements.md", bundle_dir / "spec.md", bundle_dir / "plan.md"
+    created: list[str] = []
+    existing: list[str] = []
+    for path, content in (
+        (req, f"---\nstatus: draft\n---\n# Requirements: {title}\n"),
+        (
+            spec,
+            f"---\nstatus: draft\n---\n# Technical Spec: {title}\n\n## Target Files\n- `src/saarthi/`\n- `tests/`\n",
+        ),
+        (plan, f"---\nstatus: draft\n---\n# Implementation Plan: {title}\n"),
+    ):
+        (existing if path.exists() else created).append(path.name)
+        if not path.exists():
+            path.write_text(content, encoding="utf-8")
+    return SpecBundle(slug, req, spec, plan, tuple(created), tuple(existing))
 
 
 def approve_spec(specs_dir: Path, slug: str) -> None:
-    bundle_dir = specs_dir / slug
+    bundle_dir = _resolve_bundle_dir(specs_dir, slug)
+    if not bundle_dir.is_dir() or not (bundle_dir / "spec.md").is_file():
+        raise SpecError(f"Spec bundle '{slug}' not found under {specs_dir}")
     for filename in ("requirements.md", "spec.md", "plan.md"):
         path = bundle_dir / filename
         if path.is_file():

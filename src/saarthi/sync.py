@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 
 from saarthi.adapters.agy import sync_antigravity_skills
@@ -11,8 +12,18 @@ from saarthi.renderer import (
     save_lockfile,
 )
 
+SUPPORTED_ADAPTERS: tuple[str, ...] = ("claude", "gemini", "agy")
 
-def sync_workspace(repo_root: Path, user_harness_dir: Path | None = None) -> None:
+
+@dataclass(frozen=True)
+class SyncResult:
+    """Summary of rendered and unsupported adapters from a workspace sync."""
+
+    rendered: tuple[str, ...]
+    skipped: tuple[str, ...]
+
+
+def sync_workspace(repo_root: Path, user_harness_dir: Path | None = None) -> SyncResult:
     """Render all configured CLI adapters from `.harness/harness.toml`."""
     config_path = repo_root / ".harness" / "harness.toml"
     config = load_config(config_path)
@@ -23,11 +34,11 @@ def sync_workspace(repo_root: Path, user_harness_dir: Path | None = None) -> Non
     root_md = compose_root_instructions(repo_root)
     lock: dict[str, str] = {}
 
-    if "claude" in config.harness.adapters:
-        render_claude_adapter(repo_root, config, skills, agents, workflows, root_md, lock)
-    if "gemini" in config.harness.adapters:
-        render_gemini_adapter(repo_root, config, skills, agents, workflows, root_md, lock)
-    if "agy" in config.harness.adapters:
-        sync_antigravity_skills(repo_root, config, skills, agents, workflows, root_md, lock)
+    renderers = {"claude": render_claude_adapter, "gemini": render_gemini_adapter, "agy": sync_antigravity_skills}
+    rendered = [n for n in config.harness.adapters if n in renderers]
+    for name in rendered:
+        renderers[name](repo_root, config, skills, agents, workflows, root_md, lock)
 
+    skipped = tuple(name for name in config.harness.adapters if name not in SUPPORTED_ADAPTERS)
     save_lockfile(repo_root, lock)
+    return SyncResult(rendered=tuple(rendered), skipped=skipped)
