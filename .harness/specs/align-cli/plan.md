@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Implementation Plan: Align CLI interface to the help menu
 

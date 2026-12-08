@@ -20,16 +20,12 @@ def render_claude_adapter(
     for pat in config.security.blocked_paths:
         deny_rules.extend([f"Read({pat})", f"Grep({pat})", f"Bash(cat *{pat}*)"])
 
+    stop_hook_entry = [{"hooks": [{"type": "command", "command": "saarthi verify --stop-hook"}]}]
     settings = {
         "permissions": {"deny": deny_rules},
         "hooks": {
-            "Stop": [
-                {
-                    "hooks": [
-                        {"type": "command", "command": "saarthi verify"},
-                    ]
-                }
-            ]
+            "Stop": stop_hook_entry,
+            "SubagentStop": [dict(stop_hook_entry[0])],
         },
     }
     write_managed_file(repo_root, ".claude/settings.json", json.dumps(settings, indent=2) + "\n", lock)

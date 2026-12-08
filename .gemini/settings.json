@@ -7,7 +7,7 @@
           {
             "name": "saarthi-verify",
             "type": "command",
-            "command": "saarthi verify"
+            "command": "saarthi verify --stop-hook"
           }
         ]
       }

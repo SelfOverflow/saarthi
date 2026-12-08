@@ -31,7 +31,7 @@ def render_gemini_adapter(
                 {
                     "matcher": "*",
                     "hooks": [
-                        {"name": "saarthi-verify", "type": "command", "command": "saarthi verify"},
+                        {"name": "saarthi-verify", "type": "command", "command": "saarthi verify --stop-hook"},
                     ],
                 }
             ]

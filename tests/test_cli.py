@@ -1,4 +1,6 @@
 import importlib.metadata
+import io
+import json
 import subprocess
 import urllib.error
 from pathlib import Path
@@ -251,3 +253,158 @@ def test_cli_masks_pii_in_errors_and_warnings(tmp_path: Path, monkeypatch: pytes
     res = runner.invoke(app, ["verify", "--repo", str(tmp_path)])
     assert res.exit_code == 0 and "user@example.com" not in res.output and "sk-1234" not in res.output
     assert "[REDACTED]" in res.output
+
+
+def test_cli_verify_without_stop_hook_does_not_read_stdin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class ExplodingStdin:
+        def isatty(self) -> bool:
+            raise AssertionError("isatty should not be called")
+
+        def read(self, *_args: object) -> str:
+            raise AssertionError("read should not be called")
+
+    save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
+    monkeypatch.setattr("saarthi.cli.run_all_guards", lambda *a, **k: GateVerdict(passed=True))
+    monkeypatch.setattr("saarthi.cli.emit_verification_telemetry", lambda *a, **k: None)
+    monkeypatch.setattr("saarthi.cli.sys", SimpleNamespace(stdin=ExplodingStdin()))
+    res = runner.invoke(app, ["verify", "--repo", str(tmp_path)])
+    assert res.exit_code == 0
+
+
+def test_cli_verify_stop_hook_tty_runs_verification(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class TtyStdin:
+        def isatty(self) -> bool:
+            return True
+
+        def read(self, *_args: object) -> str:
+            raise AssertionError("TTY stdin should not be read")
+
+    called: list[bool] = []
+    save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
+    monkeypatch.setattr(
+        "saarthi.cli.run_all_guards",
+        lambda *a, **k: called.append(True) or GateVerdict(passed=True),
+    )
+    monkeypatch.setattr("saarthi.cli.emit_verification_telemetry", lambda *a, **k: None)
+    monkeypatch.setattr("saarthi.cli.sys", SimpleNamespace(stdin=TtyStdin()))
+    res = runner.invoke(app, ["verify", "--stop-hook", "--repo", str(tmp_path)])
+    assert res.exit_code == 0 and called == [True]
+
+
+def test_cli_verify_stop_hook_active_true_skips_guards_and_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("saarthi.cli.run_all_guards", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
+    monkeypatch.setattr(
+        "saarthi.cli.emit_verification_telemetry", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called"))
+    )
+    payload = json.dumps(
+        {
+            "stop_hook_active": True,
+            "session_id": "s1",
+            "transcript_path": str(tmp_path / "user@example.com" / "t.jsonl"),
+            "last_assistant_message": "token=" + "sk-" + "secret1234567890abcdef",
+        }
+    )
+    res = runner.invoke(app, ["verify", "--stop-hook", "--repo", str(tmp_path)], input=payload)
+    assert res.exit_code == 0
+    assert "Stop hook already active; skipping verification." in res.stdout
+    assert res.stderr == ""
+    assert "user@example.com" not in res.output and "sk-secret" not in res.output
+
+
+def test_cli_verify_stop_hook_false_or_absent_runs_guards_and_staged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
+    calls: list[tuple[Path, bool]] = []
+    telemetry_calls: list[str] = []
+
+    def fake_guards(root: Path, _cfg: HarnessConfig, *, staged: bool = False) -> GateVerdict:
+        calls.append((root, staged))
+        return GateVerdict(passed=len(calls) == 1, reason="" if len(calls) == 1 else "gate fail")
+
+    monkeypatch.setattr("saarthi.cli.run_all_guards", fake_guards)
+    monkeypatch.setattr(
+        "saarthi.cli.emit_verification_telemetry", lambda *a, mode="", **k: telemetry_calls.append(mode)
+    )
+
+    r1 = runner.invoke(
+        app,
+        ["verify", "--stop-hook", "--staged", "--repo", str(tmp_path)],
+        input=json.dumps({"stop_hook_active": False}),
+    )
+    r2 = runner.invoke(app, ["verify", "--stop-hook", "--staged", "--repo", str(tmp_path)], input="{}")
+    assert r1.exit_code == 0 and r2.exit_code == 2
+    assert calls == [(tmp_path.resolve(), True), (tmp_path.resolve(), True)]
+    assert telemetry_calls == ["staged", "staged"]
+
+
+def test_cli_verify_stop_hook_exact_limit_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prefix = '{"stop_hook_active":true,"pad":"'
+    suffix = '"}'
+    payload = prefix + ("a" * (65_536 - len(prefix) - len(suffix))) + suffix
+    assert len(payload.encode("utf-8")) == 65_536
+
+    r_text = runner.invoke(app, ["verify", "--stop-hook", "--repo", str(tmp_path)], input=payload)
+    assert r_text.exit_code == 0 and "Stop hook already active" in r_text.stdout
+
+    raw_stream = io.TextIOWrapper(io.BytesIO(payload.encode("utf-8")), encoding="utf-8")
+    monkeypatch.setattr("saarthi.cli.sys", SimpleNamespace(stdin=raw_stream))
+    r_buf = runner.invoke(app, ["verify", "--stop-hook", "--repo", str(tmp_path)])
+    assert r_buf.exit_code == 0 and "Stop hook already active" in r_buf.stdout
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "",
+        "   \n\t",
+        "x" * 65_537,
+        '{"stop_hook_active":true,"pad":"' + ("\u00e9" * 33_000) + '"}',
+        '{"email":"alice@example.com","token":"' + "sk-" + 'secret1234567890abcdef"',
+        "[]",
+        '"str"',
+        "123",
+        "true",
+        "null",
+        '{"stop_hook_active":"true"}',
+        '{"stop_hook_active":"false"}',
+        '{"stop_hook_active":1}',
+        '{"stop_hook_active":0}',
+        '{"stop_hook_active":null}',
+        '{"stop_hook_active":[]}',
+        '{"stop_hook_active":{}}',
+    ],
+)
+def test_cli_verify_stop_hook_invalid_inputs_exit_1_without_pii(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: str
+) -> None:
+    monkeypatch.setattr("saarthi.cli.run_all_guards", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
+    monkeypatch.setattr(
+        "saarthi.cli.emit_verification_telemetry", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called"))
+    )
+    res = runner.invoke(app, ["verify", "--stop-hook", "--repo", str(tmp_path)], input=payload)
+    assert res.exit_code == 1 and isinstance(res.exception, SystemExit)
+    assert res.stdout == "" and res.stderr.strip() != ""
+    assert "alice@example.com" not in res.output and "sk-secret" not in res.output and "Traceback" not in res.output
+
+
+def test_cli_verify_stop_hook_invalid_binary_and_stream_errors_exit_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("saarthi.cli.run_all_guards", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
+    bad_streams: list[object] = [
+        io.TextIOWrapper(io.BytesIO(b"x" * 65_537), encoding="utf-8"),
+        io.TextIOWrapper(io.BytesIO(b"\xff\xfe\xfd"), encoding="utf-8"),
+        SimpleNamespace(
+            isatty=lambda: False,
+            buffer=SimpleNamespace(read=lambda _n: (_ for _ in ()).throw(OSError("io fail"))),
+        ),
+        SimpleNamespace(isatty=lambda: False, read=lambda _n: (_ for _ in ()).throw(ValueError("closed"))),
+    ]
+    for stream in bad_streams:
+        monkeypatch.setattr("saarthi.cli.sys", SimpleNamespace(stdin=stream))
+        res = runner.invoke(app, ["verify", "--stop-hook", "--repo", str(tmp_path)])
+        assert res.exit_code == 1 and isinstance(res.exception, SystemExit)
+        assert res.stdout == "" and "Invalid stop-hook input:" in res.stderr

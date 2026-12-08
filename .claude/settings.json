@@ -30,7 +30,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "saarthi verify"
+            "command": "saarthi verify --stop-hook"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "saarthi verify --stop-hook"
           }
         ]
       }

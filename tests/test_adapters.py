@@ -76,3 +76,24 @@ def test_cli_init_spec_and_verify_flow(tmp_path: Path) -> None:
 
     res_verify = runner.invoke(app, ["verify", "--repo", str(tmp_path)])
     assert res_verify.exit_code == 0
+
+
+def test_sync_renders_stop_hook_guard_in_claude_and_gemini_only(tmp_path: Path) -> None:
+    save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
+    sync_workspace(tmp_path, user_harness_dir=tmp_path / "home_harness")
+
+    expected_claude_hook = [{"hooks": [{"type": "command", "command": "saarthi verify --stop-hook"}]}]
+    claude_settings = json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert claude_settings["hooks"]["Stop"] == expected_claude_hook
+    assert claude_settings["hooks"]["SubagentStop"] == expected_claude_hook
+
+    agy_settings = json.loads((tmp_path / ".agents" / "settings.json").read_text(encoding="utf-8"))
+    assert agy_settings["hooks"]["AfterAgent"][0]["hooks"][0]["command"] == "saarthi verify"
+
+    gemini_settings = json.loads((tmp_path / ".gemini" / "settings.json").read_text(encoding="utf-8"))
+    assert gemini_settings["hooks"]["AfterAgent"] == [
+        {
+            "matcher": "*",
+            "hooks": [{"name": "saarthi-verify", "type": "command", "command": "saarthi verify --stop-hook"}],
+        }
+    ]

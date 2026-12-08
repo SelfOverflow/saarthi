@@ -2,11 +2,12 @@ import http.client
 import importlib.metadata
 import json
 import subprocess
+import sys
 import time
 import tomllib
 import urllib.error
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, TextIO
 
 import typer
 import yaml
@@ -270,12 +271,64 @@ def hook_uninstall(
         typer.echo(f"Removed pre-commit hook at {removed}")
 
 
+_MAX_STOP_HOOK_STDIN_BYTES = 65_536
+
+
+def _read_bounded_stdin(stream: TextIO, max_bytes: int = _MAX_STOP_HOOK_STDIN_BYTES) -> str:
+    try:
+        buffer = getattr(stream, "buffer", None)
+        if buffer is not None:
+            raw: bytes = buffer.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                _fail("Invalid stop-hook input: stdin payload exceeds 64 KiB limit.", code=1)
+            return raw.decode("utf-8")
+        text = stream.read(max_bytes + 1)
+        if len(text) > max_bytes or len(text.encode("utf-8")) > max_bytes:
+            _fail("Invalid stop-hook input: stdin payload exceeds 64 KiB limit.", code=1)
+        return text
+    except UnicodeDecodeError:
+        _fail("Invalid stop-hook input: payload is not valid UTF-8.", code=1)
+    except OSError, ValueError:
+        _fail("Invalid stop-hook input: failed to read stdin.", code=1)
+
+
+def _should_skip_stop_hook(stream: TextIO | None = None) -> bool:
+    target = stream if stream is not None else sys.stdin
+    if hasattr(target, "isatty") and target.isatty():
+        return False
+    text = _read_bounded_stdin(target)
+    if not text.strip():
+        _fail("Invalid stop-hook input: stdin payload is empty.", code=1)
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        _fail("Invalid stop-hook input: malformed JSON payload.", code=1)
+    if not isinstance(payload, dict):
+        _fail("Invalid stop-hook input: JSON root must be an object.", code=1)
+    if "stop_hook_active" not in payload:
+        return False
+    active = payload["stop_hook_active"]
+    if type(active) is not bool:
+        _fail("Invalid stop-hook input: 'stop_hook_active' must be a boolean.", code=1)
+    return active
+
+
 @app.command()
 def verify(
     repo: RepoOption = Path("."),
     staged: Annotated[bool, typer.Option("--staged", help="Verify staged Git index changes only")] = False,
+    stop_hook: Annotated[
+        bool,
+        typer.Option(
+            "--stop-hook",
+            help="Read host stop-hook JSON from stdin and skip verification when stop_hook_active is true",
+        ),
+    ] = False,
 ) -> None:
     """Run deterministic spec, diff-budget, zero-PII, and language verification gates."""
+    if stop_hook and _should_skip_stop_hook():
+        typer.echo("Stop hook already active; skipping verification.")
+        raise typer.Exit(code=0)
     root = _resolve_repo(repo)
     config_path = root / ".harness" / "harness.toml"
     _check_file_path(config_path, "configuration")
