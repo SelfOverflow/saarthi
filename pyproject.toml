@@ -1,10 +1,21 @@
 [project]
 name = "saarthi"
 version = "0.1.0"
-description = "Add your description here"
+description = "Tool-agnostic AI coding governance, zero-PII enforcement, and 0-to-1 delivery harness."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE.md"]
 authors = [
     { name = "Mohit Ranjan", email = "mohitr1999@gmail.com" }
+]
+keywords = ["ai", "coding-agents", "claude-code", "gemini-cli", "governance", "tdd", "security"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Quality Assurance",
 ]
 requires-python = ">=3.14"
 dependencies = [
@@ -17,6 +28,11 @@ dependencies = [
     "tomli-w>=1.2.0",
     "typer>=0.29.3",
 ]
+
+[project.urls]
+Homepage = "https://github.com/SelfOverflow/saarthi"
+Repository = "https://github.com/SelfOverflow/saarthi"
+Issues = "https://github.com/SelfOverflow/saarthi/issues"
 
 [project.scripts]
 saarthi = "saarthi.cli:app"

@@ -6,13 +6,46 @@ Tool-agnostic AI coding governance, zero-PII enforcement, and 0-to-1 delivery ha
 
 ## Requirements
 
-- Python `>= 3.14`
+- Python `>= 3.14` (automatically provisioned by `uv` when using `uv tool install` or `uvx`)
 - Git
-- [`uv`](https://docs.astral.sh/uv/) (recommended)
+- [`uv`](https://docs.astral.sh/uv/) (recommended) or [`pipx`](https://pipx.pypa.io/)
 
 ## Installation
 
+### End-User Install (from GitHub)
+
+Install globally with `uv` (recommended):
+
 ```bash
+uv tool install git+https://github.com/SelfOverflow/saarthi.git
+saarthi --version
+```
+
+Pin to a specific tag/release or upgrade later:
+
+```bash
+uv tool install git+https://github.com/SelfOverflow/saarthi.git@v0.1.0
+uv tool upgrade saarthi
+```
+
+Run once without installing globally:
+
+```bash
+uvx --from git+https://github.com/SelfOverflow/saarthi.git saarthi --version
+```
+
+Or install with `pipx` (requires Python `>= 3.14` locally):
+
+```bash
+pipx install git+https://github.com/SelfOverflow/saarthi.git
+pipx upgrade saarthi
+```
+
+### Local Development Setup
+
+```bash
+git clone https://github.com/SelfOverflow/saarthi.git
+cd saarthi
 uv sync
 uv run saarthi --version
 ```

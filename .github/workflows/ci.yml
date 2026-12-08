@@ -63,9 +63,25 @@ jobs:
           import zipfile, glob
           wheel = glob.glob('dist/*.whl')[0]
           with zipfile.ZipFile(wheel) as zf:
-              names = zf.namelist()
-              assert 'saarthi/py.typed' in names, 'Missing py.typed marker in wheel'
+              names = set(zf.namelist())
+              required = {
+                  'saarthi/py.typed',
+                  'saarthi/core/base_instructions.md',
+                  'saarthi/core/skills/minimal-diff/SKILL.md.j2',
+                  'saarthi/core/agents/spec-architect.md',
+                  'saarthi/core/workflows/gather-reqs.md',
+              }
+              missing = sorted(required - names)
+              assert not missing, f'Missing wheel assets: {missing}'
               print('Wheel contents verified:', len(names), 'files')
           "
           uv tool install --from dist/*.whl saarthi
           saarthi version
+          tmp_repo=$(mktemp -d)
+          git -C "$tmp_repo" init -q
+          printf '.env*\n*.pem\n*.key\n**/secrets/**\n' > "$tmp_repo/.gitignore"
+          git -C "$tmp_repo" add .gitignore
+          git -C "$tmp_repo" -c user.name=CI -c user.email=ci@example.com commit -qm "init"
+          saarthi init --repo "$tmp_repo"
+          saarthi verify --repo "$tmp_repo"
+          rm -rf "$tmp_repo"
