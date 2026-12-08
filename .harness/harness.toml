@@ -119,9 +119,6 @@ otlp_endpoint = ""
 
 [observability.langsmith]
 enabled = false
-project = "agent-harness"
-endpoint = "https://api.smith.langchain.com/otel"
-api_key_env = "LANGSMITH_API_KEY"
 redact_payloads = true
 
 [hooks.pre_commit]

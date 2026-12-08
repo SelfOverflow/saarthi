@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 from saarthi.cli import app
 from saarthi.config import HarnessConfig, save_config
 from saarthi.evals.worktree_runner import EvalSuite, EvalTask, run_eval_suite
+from saarthi.guards.privacy_guard import check_gitignore_coverage
 from saarthi.specs import approve_spec, create_spec_bundle
 
 runner = CliRunner()
@@ -29,12 +30,14 @@ def _setup_eval_repo(repo: Path) -> None:
     approve_spec(specs_dir, "calc")
 
     (repo / "calc.py").write_text("def add(a: int, b: int) -> int:\n    return 0\n", encoding="utf-8")
+    (repo / ".gitignore").write_text(".env*\n*.pem\n*.key\n**/secrets/**\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "baseline"], cwd=repo, check=True, capture_output=True)
 
 
 def test_worktree_eval_runner_grades_pass_and_fail_and_cleans_up(tmp_path: Path) -> None:
     _setup_eval_repo(tmp_path)
+    assert check_gitignore_coverage(tmp_path) is None
 
     # Simulated agent scripts executed inside the isolated worktree
     good_cmd = (

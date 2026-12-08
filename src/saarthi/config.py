@@ -1,11 +1,12 @@
+import re
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import tomli_w
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from saarthi.privacy import DEFAULT_SENSITIVE_FIELDS
+from saarthi.privacy import DEFAULT_SENSITIVE_FIELDS, TEXT_REDACTION_PATTERNS
 
 AdapterName = Literal["claude", "gemini", "agy", "codex"]
 AttackTrack = Literal["security", "logic"]
@@ -93,19 +94,22 @@ class AdversarialConfig(BaseModel):
 
 
 class LocalObservabilityConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     metrics_file: str = ".harness/metrics.jsonl"
     otlp_endpoint: str = ""
 
 
 class LangSmithObservabilityConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = False
-    project: str = "agent-harness"
-    endpoint: str = "https://api.smith.langchain.com/otel"
-    api_key_env: str = "LANGSMITH_API_KEY"
     redact_payloads: bool = True
 
 
 class ObservabilityConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     mode: Literal["local", "langsmith", "dual"] = "local"
     local: LocalObservabilityConfig = Field(default_factory=LocalObservabilityConfig)
     langsmith: LangSmithObservabilityConfig = Field(default_factory=LangSmithObservabilityConfig)
@@ -124,7 +128,53 @@ class HooksConfig(BaseModel):
     pre_commit: PreCommitHookConfig = Field(default_factory=PreCommitHookConfig)
 
 
+_FORBIDDEN_CONFIG_KEYS = frozenset(
+    {
+        "api_key",
+        "api_key_env",
+        "auth_header",
+        "auth_headers",
+        "authorization",
+        "bearer_token",
+        "client_secret",
+        "headers",
+        "langsmith_api_key",
+        "otlp_headers",
+        "password",
+        "private_key",
+        "secret",
+        "secret_key",
+        "token",
+    }
+)
+_FORBIDDEN_KEY_SUFFIXES = ("_api_key", "_secret", "_token", "_password", "_headers")
+_EXTRA_SECRET_PATTERNS = (
+    re.compile(r"\blsv2_(?:pt|sk)_[A-Za-z0-9_-]{8,}\b"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._-]{8,}"),
+)
+
+
+def _check_no_secrets(node: Any, *, check_strings: bool = True) -> None:
+    if isinstance(node, dict):
+        for raw_key, value in node.items():
+            key = str(raw_key).strip().lower()
+            if key in _FORBIDDEN_CONFIG_KEYS or key.endswith(_FORBIDDEN_KEY_SUFFIXES):
+                raise ValueError("Configuration contains forbidden credential key or secret pattern")
+            _check_no_secrets(value, check_strings=check_strings and key != "commands")
+    elif isinstance(node, list):
+        for item in node:
+            _check_no_secrets(item, check_strings=check_strings)
+    elif (
+        check_strings
+        and isinstance(node, str)
+        and any(pat.search(node) for pat in (*TEXT_REDACTION_PATTERNS, *_EXTRA_SECRET_PATTERNS))
+    ):
+        raise ValueError("Configuration contains forbidden credential key or secret pattern")
+
+
 class HarnessConfig(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     harness: HarnessMeta = Field(default_factory=HarnessMeta)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
     workflow: WorkflowConfig = Field(default_factory=WorkflowConfig)
@@ -133,6 +183,12 @@ class HarnessConfig(BaseModel):
     adversarial: AdversarialConfig = Field(default_factory=AdversarialConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_no_secrets(cls, data: Any) -> Any:
+        _check_no_secrets(data)
+        return data
 
 
 ECOSYSTEM_DETECTORS: tuple[tuple[str, CommandProfile], ...] = (

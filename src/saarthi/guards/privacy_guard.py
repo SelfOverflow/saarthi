@@ -70,6 +70,55 @@ def _has_redaction_leak(content: str) -> bool:
     return any(rx.search(content) for rx in TEXT_REDACTION_PATTERNS)
 
 
+def check_gitignore_coverage(cwd: Path) -> str | None:
+    """Ensure `<cwd>/.gitignore` exists and ignores `.env*` and common secret file patterns."""
+    gitignore_path = cwd / ".gitignore"
+    if gitignore_path.is_symlink() and not gitignore_path.exists():
+        return ".gitignore is a broken symlink"
+    if not gitignore_path.exists():
+        return "missing .gitignore (must ignore .env*, *.pem, *.key, **/secrets/**)"
+    if not gitignore_path.is_file():
+        return ".gitignore is not a regular file"
+
+    try:
+        raw_lines = gitignore_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return "failed to read .gitignore"
+
+    positives: set[str] = set()
+    negations: set[str] = set()
+    for raw in raw_lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("!"):
+            negations.add(line[1:].strip().lstrip("/"))
+        else:
+            positives.add(line.lstrip("/"))
+
+    env_negated = bool(negations & {".env", ".env*", "**/.env", "**/.env*"})
+    has_env = not env_negated and (
+        bool(positives & {".env*", "**/.env*"}) or (".env" in positives and ".env.*" in positives)
+    )
+    has_pem = bool(positives & {"*.pem", "**/*.pem"})
+    has_key = bool(positives & {"*.key", "**/*.key"})
+    has_secrets = bool(positives & {"**/secrets/**", "secrets/**", "secrets/", "secrets"})
+
+    missing: list[str] = []
+    if not has_env:
+        missing.append(".env*")
+    if not has_pem:
+        missing.append("*.pem")
+    if not has_key:
+        missing.append("*.key")
+    if not has_secrets:
+        missing.append("**/secrets/**")
+
+    if missing:
+        return f".gitignore must ignore secret patterns: {', '.join(missing)}"
+    return None
+
+
 def check_privacy_and_logs(
     cwd: Path,
     changed_files: list[str],
@@ -81,6 +130,9 @@ def check_privacy_and_logs(
     """Check modified or staged files for secret/PII log leaks and scan scoped logs."""
     sensitive = {f.lower() for f in security.sensitive_fields}
     violations: list[str] = []
+    gitignore_err = check_gitignore_coverage(cwd)
+    if gitignore_err:
+        violations.append(gitignore_err)
 
     if staged:
         changes = staged_changes if staged_changes is not None else get_staged_changes(cwd)

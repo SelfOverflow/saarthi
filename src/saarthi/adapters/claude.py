@@ -1,8 +1,14 @@
 import json
 from pathlib import Path
+from typing import Any
 
 from saarthi.config import HarnessConfig
 from saarthi.renderer import write_managed_file
+from saarthi.telemetry.langsmith_sink import is_langsmith_enabled, resolve_langsmith_settings
+
+
+def _claude_hook_cmd(command: str) -> dict[str, str]:
+    return {"type": "command", "command": command}
 
 
 def render_claude_adapter(
@@ -20,14 +26,39 @@ def render_claude_adapter(
     for pat in config.security.blocked_paths:
         deny_rules.extend([f"Read({pat})", f"Grep({pat})", f"Bash(cat *{pat}*)"])
 
-    stop_hook_entry = [{"hooks": [{"type": "command", "command": "saarthi verify --stop-hook"}]}]
-    settings = {
-        "permissions": {"deny": deny_rules},
-        "hooks": {
-            "Stop": stop_hook_entry,
-            "SubagentStop": [dict(stop_hook_entry[0])],
-        },
+    verify_hook = _claude_hook_cmd("saarthi verify --stop-hook")
+    hooks: dict[str, Any] = {
+        "Stop": [{"hooks": [dict(verify_hook)]}],
+        "SubagentStop": [{"hooks": [dict(verify_hook)]}],
     }
+    settings: dict[str, Any] = {"permissions": {"deny": deny_rules}, "hooks": hooks}
+
+    if is_langsmith_enabled(config):
+        endpoint = resolve_langsmith_settings(repo_root).endpoint
+        settings["env"] = {
+            "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+            "OTEL_METRICS_EXPORTER": "otlp",
+            "OTEL_LOGS_EXPORTER": "otlp",
+            "OTEL_TRACES_EXPORTER": "otlp",
+            "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+            "OTEL_EXPORTER_OTLP_ENDPOINT": endpoint,
+        }
+        hooks = {
+            "SessionStart": [{"hooks": [_claude_hook_cmd("saarthi trace --host claude --event SessionStart")]}],
+            "UserPromptSubmit": [{"hooks": [_claude_hook_cmd("saarthi trace --host claude --event UserPromptSubmit")]}],
+            "PreToolUse": [
+                {"matcher": "*", "hooks": [_claude_hook_cmd("saarthi trace --host claude --event PreToolUse")]}
+            ],
+            "PostToolUse": [
+                {"matcher": "*", "hooks": [_claude_hook_cmd("saarthi trace --host claude --event PostToolUse")]}
+            ],
+            "Stop": [{"hooks": [_claude_hook_cmd("saarthi trace --host claude --event Stop"), dict(verify_hook)]}],
+            "SubagentStop": [
+                {"hooks": [_claude_hook_cmd("saarthi trace --host claude --event SubagentStop"), dict(verify_hook)]}
+            ],
+        }
+        settings["hooks"] = hooks
+
     write_managed_file(repo_root, ".claude/settings.json", json.dumps(settings, indent=2) + "\n", lock)
 
     for name, content in skills.items():

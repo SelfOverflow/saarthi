@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from saarthi.cli import app
 from saarthi.config import HarnessConfig, save_config
+from saarthi.guards.privacy_guard import check_gitignore_coverage
 from saarthi.hooks import (
     SAARTHI_HOOK_MARKER,
     HookError,
@@ -27,7 +28,8 @@ def _init_git_repo(repo: Path) -> None:
     subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True)
     (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
-    subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
+    (repo / ".gitignore").write_text(".env*\n*.pem\n*.key\n**/secrets/**\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md", ".gitignore"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
 
 
@@ -145,7 +147,7 @@ def test_cli_verify_staged_ignores_unstaged_blocks_staged_and_logs_mode(tmp_path
 
     # Stage a blocked .env path -> exits 2 with privacy-gate
     (tmp_path / ".env").write_text("API_KEY=demo-value\n", encoding="utf-8")
-    subprocess.run(["git", "add", ".env"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-f", ".env"], cwd=tmp_path, check=True)
     res_blocked = runner.invoke(app, ["verify", "--staged", "--repo", str(tmp_path)])
     assert res_blocked.exit_code == 2
     assert "privacy-gate" in res_blocked.output.lower()
@@ -192,6 +194,7 @@ def test_cli_hook_install_uninstall_and_init_sync_non_interference(tmp_path: Pat
 
 def test_live_git_commit_with_installed_saarthi_hook(tmp_path: Path) -> None:
     _init_git_repo(tmp_path)
+    assert check_gitignore_coverage(tmp_path) is None
     save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
     specs_dir = tmp_path / ".harness" / "specs"
     bundle = create_spec_bundle(specs_dir, slug="feat", title="Feat")

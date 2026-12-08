@@ -29,6 +29,7 @@ Harden `saarthi`'s LangSmith observability, secret hygiene, and adapter lifecycl
 - `tests/test_guards.py` — Update existing tmp repo helpers to include `.gitignore` and add `[privacy-gate]` tests for missing/incomplete/broken-symlink `.gitignore`
 - `tests/test_hooks.py` — Include `.gitignore` in `_init_git_repo` so staged verification and live pre-commit hook tests satisfy `[privacy-gate]`
 - `tests/test_evals.py` — Include `.gitignore` in `_setup_eval_repo` so worktree evaluation tests satisfy `[privacy-gate]`
+- `tests/adversarial/test_staged_precommit_redteam.py` — Include `.gitignore` in `_init_git_repo` so staged red-team gate tests satisfy `[privacy-gate]`
 - `.harness/harness.toml` — Remove `project`, `endpoint`, `api_key_env` from `[observability.langsmith]` (exempt `.harness/` file)
 - `README.md` — Document `.env` setup, LangSmith env vars, minimal `[observability.langsmith]` schema, `saarthi trace`, and adapter differences (`claude`, `gemini`, `agy`)
 - `.harness/specs/langsmith-hardening/spec.md` — Technical specification (exempt `.harness/` file)

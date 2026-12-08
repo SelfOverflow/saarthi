@@ -19,7 +19,8 @@ def _init_git_repo(repo: Path) -> None:
     subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True)
     (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
-    subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
+    (repo / ".gitignore").write_text(".env*\n*.pem\n*.key\n**/secrets/**\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md", ".gitignore"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
 
 

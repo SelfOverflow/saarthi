@@ -14,7 +14,7 @@ from saarthi.guards.git_utils import (
     matches_any,
     read_staged_blob,
 )
-from saarthi.guards.privacy_guard import check_privacy_and_logs
+from saarthi.guards.privacy_guard import check_gitignore_coverage, check_privacy_and_logs
 from saarthi.guards.runner import run_all_guards
 from saarthi.specs import approve_spec, create_spec_bundle
 
@@ -24,6 +24,7 @@ def _init_git_repo(repo: Path) -> None:
     subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Dev"], cwd=repo, check=True)
     (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (repo / ".gitignore").write_text(".env*\n*.pem\n*.key\n**/secrets/**\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
 
@@ -253,7 +254,7 @@ def test_run_all_guards_staged_empty_and_blocked_paths_hard_block(tmp_path: Path
     approve_spec(specs_dir, "env-test")
     cfg.workflow.exempt_paths.append(".env")
 
-    subprocess.run(["git", "add", ".env"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-f", ".env"], cwd=tmp_path, check=True)
     verdict_blocked = run_all_guards(tmp_path, cfg, staged=True)
     assert verdict_blocked.passed is False
     assert "[privacy-gate]" in verdict_blocked.reason
@@ -299,3 +300,51 @@ def test_run_all_guards_staged_gates_lint_test_toggles_and_redaction(tmp_path: P
     assert "[python:test]" in verdict_fail.reason
     assert "user@example.com" not in verdict_fail.reason
     assert "[REDACTED]" in verdict_fail.reason
+
+
+def test_privacy_gate_enforces_gitignore_coverage(tmp_path: Path) -> None:
+    assert check_gitignore_coverage(tmp_path) is not None
+
+    gi = tmp_path / ".gitignore"
+    gi.symlink_to(tmp_path / "missing.gi")
+    assert check_gitignore_coverage(tmp_path) is not None
+
+    gi.unlink()
+    gi.mkdir()
+    assert check_gitignore_coverage(tmp_path) is not None
+
+    gi.rmdir()
+    gi.write_text(".env*\n*.pem\n", encoding="utf-8")
+    msg = check_gitignore_coverage(tmp_path)
+    assert msg is not None and "*.key" in msg and "secrets" in msg
+
+    gi.write_text(".env*\n!.env\n*.pem\n*.key\n**/secrets/**\n", encoding="utf-8")
+    assert check_gitignore_coverage(tmp_path) is not None
+
+    gi.write_text(".env\n.env.*\n**/*.pem\n*.key\nsecrets/\n", encoding="utf-8")
+    assert check_gitignore_coverage(tmp_path) is None
+
+    gi.write_text("**/.env*\n*.pem\n**/*.key\n**/secrets/**\n", encoding="utf-8")
+    assert check_gitignore_coverage(tmp_path) is None
+    assert check_gitignore_coverage(Path(__file__).resolve().parents[1]) is None
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    specs_dir = repo / ".harness" / "specs"
+    bundle = create_spec_bundle(specs_dir, slug="gi", title="GI")
+    bundle.spec.write_text(
+        "---\nstatus: approved\n---\n## Target Files\n- `app.py`\n- `.gitignore`\n", encoding="utf-8"
+    )
+    approve_spec(specs_dir, "gi")
+
+    (repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    wt_err = check_privacy_and_logs(repo, ["app.py"], SecurityConfig())
+    assert wt_err is not None and "[privacy-gate]" in wt_err
+    v_wt = run_all_guards(repo, HarnessConfig(), staged=False)
+    assert v_wt.passed is False and "[privacy-gate]" in v_wt.reason
+
+    subprocess.run(["git", "add", "app.py", ".gitignore"], cwd=repo, check=True)
+    v_st = run_all_guards(repo, HarnessConfig(), staged=True)
+    assert v_st.passed is False and "[privacy-gate]" in v_st.reason

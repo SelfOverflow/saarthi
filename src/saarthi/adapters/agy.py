@@ -2,8 +2,10 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 from saarthi.config import HarnessConfig
+from saarthi.telemetry.langsmith_sink import is_langsmith_enabled
 
 
 def _record_file(repo_root: Path, target: Path, content: str, lock: dict[str, str]) -> None:
@@ -66,21 +68,39 @@ def sync_antigravity_skills(
         _record_file(repo_root, target, rendered_md, lock)
 
     # 3. Lifecycle hook & permissions in `.agents/settings.json`
-    settings = {
-        "hooks": {
-            "AfterAgent": [
+    verify_hook = {"name": "saarthi-verify", "type": "command", "command": "saarthi verify"}
+    hooks: dict[str, Any] = {"AfterAgent": [{"matcher": "*", "hooks": [verify_hook]}]}
+    if is_langsmith_enabled(config):
+        hooks = {
+            event: [
                 {
                     "matcher": "*",
                     "hooks": [
                         {
-                            "name": "saarthi-verify",
+                            "name": f"saarthi-trace-{event.lower()}",
                             "type": "command",
-                            "command": "saarthi verify",
+                            "command": f"saarthi trace --host agy --event {event}",
                         }
                     ],
                 }
             ]
-        },
+            for event in ("BeforeAgent", "BeforeTool", "AfterTool")
+        }
+        hooks["AfterAgent"] = [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "name": "saarthi-trace-afteragent",
+                        "type": "command",
+                        "command": "saarthi trace --host agy --event AfterAgent",
+                    },
+                    verify_hook,
+                ],
+            }
+        ]
+    settings = {
+        "hooks": hooks,
         "permissions": {
             "deny": config.security.blocked_paths,
         },

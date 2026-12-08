@@ -6,6 +6,7 @@ from typer.testing import CliRunner
 
 from saarthi.cli import app
 from saarthi.config import HarnessConfig, save_config
+from saarthi.guards.privacy_guard import check_gitignore_coverage
 from saarthi.sync import sync_workspace
 
 runner = CliRunner()
@@ -51,6 +52,7 @@ def test_sync_renders_adapters_and_respects_local_skill_override(tmp_path: Path)
     assert "Limit lines to 123." in agy_ponytail
 
     agy_settings = json.loads((tmp_path / ".agents" / "settings.json").read_text(encoding="utf-8"))
+    assert "telemetry" not in agy_settings and "env" not in agy_settings
     assert agy_settings["hooks"]["AfterAgent"][0]["hooks"][0]["command"] == "saarthi verify"
 
     assert (tmp_path / "AGENTS.md").exists()
@@ -62,6 +64,7 @@ def test_cli_init_spec_and_verify_flow(tmp_path: Path) -> None:
     subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=tmp_path, check=True)
     subprocess.run(["git", "config", "user.name", "Dev"], cwd=tmp_path, check=True)
     (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text(".env*\n*.pem\n*.key\n**/secrets/**\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
 
@@ -75,6 +78,7 @@ def test_cli_init_spec_and_verify_flow(tmp_path: Path) -> None:
     assert res_approve.exit_code == 0
 
     res_verify = runner.invoke(app, ["verify", "--repo", str(tmp_path)])
+    assert check_gitignore_coverage(tmp_path) is None
     assert res_verify.exit_code == 0
 
 
@@ -84,16 +88,154 @@ def test_sync_renders_stop_hook_guard_in_claude_and_gemini_only(tmp_path: Path) 
 
     expected_claude_hook = [{"hooks": [{"type": "command", "command": "saarthi verify --stop-hook"}]}]
     claude_settings = json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert "env" not in claude_settings
     assert claude_settings["hooks"]["Stop"] == expected_claude_hook
     assert claude_settings["hooks"]["SubagentStop"] == expected_claude_hook
 
     agy_settings = json.loads((tmp_path / ".agents" / "settings.json").read_text(encoding="utf-8"))
+    assert "telemetry" not in agy_settings and "env" not in agy_settings
     assert agy_settings["hooks"]["AfterAgent"][0]["hooks"][0]["command"] == "saarthi verify"
 
     gemini_settings = json.loads((tmp_path / ".gemini" / "settings.json").read_text(encoding="utf-8"))
+    assert "telemetry" not in gemini_settings
     assert gemini_settings["hooks"]["AfterAgent"] == [
         {
             "matcher": "*",
             "hooks": [{"name": "saarthi-verify", "type": "command", "command": "saarthi verify --stop-hook"}],
         }
     ]
+
+
+def test_sync_renders_langsmith_otel_and_trace_hooks_when_enabled(tmp_path: Path, monkeypatch: object) -> None:
+    monkeypatch.delenv("LANGSMITH_ENDPOINT", raising=False)  # type: ignore[attr-defined]
+    cfg = HarnessConfig()
+    cfg.observability.langsmith.enabled = True
+    save_config(cfg, tmp_path / ".harness" / "harness.toml")
+    (tmp_path / ".env").write_text(
+        "LANGSMITH_API_KEY=dotenv-secret-key\nLANGSMITH_ENDPOINT=https://ls.example.com/otel\n",
+        encoding="utf-8",
+    )
+
+    sync_workspace(tmp_path, user_harness_dir=tmp_path / "home_harness")
+
+    claude_raw = (tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8")
+    assert "dotenv-secret-key" not in claude_raw and "OTEL_EXPORTER_OTLP_HEADERS" not in claude_raw
+    claude_settings = json.loads(claude_raw)
+    assert claude_settings["env"] == {
+        "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+        "OTEL_METRICS_EXPORTER": "otlp",
+        "OTEL_LOGS_EXPORTER": "otlp",
+        "OTEL_TRACES_EXPORTER": "otlp",
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "https://ls.example.com/otel",
+    }
+    for event in ("SessionStart", "UserPromptSubmit"):
+        assert claude_settings["hooks"][event] == [
+            {"hooks": [{"type": "command", "command": f"saarthi trace --host claude --event {event}"}]}
+        ]
+    for event in ("PreToolUse", "PostToolUse"):
+        assert claude_settings["hooks"][event] == [
+            {"matcher": "*", "hooks": [{"type": "command", "command": f"saarthi trace --host claude --event {event}"}]}
+        ]
+    for event in ("Stop", "SubagentStop"):
+        assert claude_settings["hooks"][event] == [
+            {
+                "hooks": [
+                    {"type": "command", "command": f"saarthi trace --host claude --event {event}"},
+                    {"type": "command", "command": "saarthi verify --stop-hook"},
+                ]
+            }
+        ]
+
+    gemini_raw = (tmp_path / ".gemini" / "settings.json").read_text(encoding="utf-8")
+    assert "dotenv-secret-key" not in gemini_raw and "otlpHeaders" not in gemini_raw
+    gem_settings = json.loads(gemini_raw)
+    assert gem_settings["telemetry"] == {
+        "enabled": True,
+        "traces": True,
+        "target": "local",
+        "otlpEndpoint": "https://ls.example.com/otel",
+        "otlpProtocol": "http",
+        "logPrompts": False,
+    }
+    for event in ("BeforeAgent", "BeforeTool", "AfterTool"):
+        assert gem_settings["hooks"][event] == [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "name": f"saarthi-trace-{event.lower()}",
+                        "type": "command",
+                        "command": f"saarthi trace --host gemini --event {event} --json-stdout",
+                    }
+                ],
+            }
+        ]
+    assert gem_settings["hooks"]["AfterAgent"] == [
+        {
+            "matcher": "*",
+            "hooks": [
+                {
+                    "name": "saarthi-trace-afteragent",
+                    "type": "command",
+                    "command": "saarthi trace --host gemini --event AfterAgent --json-stdout",
+                },
+                {"name": "saarthi-verify", "type": "command", "command": "saarthi verify --stop-hook"},
+            ],
+        }
+    ]
+
+    cfg.observability.langsmith.redact_payloads = False
+    save_config(cfg, tmp_path / ".harness" / "harness.toml")
+    sync_workspace(tmp_path, user_harness_dir=tmp_path / "home_harness")
+    gem_unredacted = json.loads((tmp_path / ".gemini" / "settings.json").read_text(encoding="utf-8"))
+    assert gem_unredacted["telemetry"]["logPrompts"] is True
+
+    agy_raw = (tmp_path / ".agents" / "settings.json").read_text(encoding="utf-8")
+    assert "dotenv-secret-key" not in agy_raw
+    agy_enabled = json.loads(agy_raw)
+    assert "telemetry" not in agy_enabled and "env" not in agy_enabled
+    for event in ("BeforeAgent", "BeforeTool", "AfterTool"):
+        assert agy_enabled["hooks"][event] == [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "name": f"saarthi-trace-{event.lower()}",
+                        "type": "command",
+                        "command": f"saarthi trace --host agy --event {event}",
+                    }
+                ],
+            }
+        ]
+    assert agy_enabled["hooks"]["AfterAgent"] == [
+        {
+            "matcher": "*",
+            "hooks": [
+                {
+                    "name": "saarthi-trace-afteragent",
+                    "type": "command",
+                    "command": "saarthi trace --host agy --event AfterAgent",
+                },
+                {"name": "saarthi-verify", "type": "command", "command": "saarthi verify"},
+            ],
+        }
+    ]
+
+
+def test_readme_documents_langsmith_dotenv_trace_and_gitignore() -> None:
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    for token in (
+        ".env",
+        "LANGSMITH_API_KEY",
+        "LANGSMITH_PROJECT",
+        "LANGSMITH_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_HEADERS",
+        "GEMINI_TELEMETRY_OTLP_HEADERS",
+        "redact_payloads",
+        "saarthi trace",
+        ".gitignore",
+        "privacy-gate",
+    ):
+        assert token in readme
+    assert "no native otel" in readme.lower() or "without a native otel" in readme.lower()

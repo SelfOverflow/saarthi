@@ -8,7 +8,7 @@ import tomllib
 import urllib.error
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, NoReturn, TextIO
+from typing import Annotated, Any, NoReturn, TextIO
 
 import typer
 import yaml
@@ -23,6 +23,13 @@ from saarthi.hooks import HookError, install_pre_commit_hook, uninstall_pre_comm
 from saarthi.privacy import install_pii_masking, mask_text
 from saarthi.specs import SpecError, approve_spec, create_spec_bundle, validate_safe_name
 from saarthi.sync import SyncResult, sync_workspace
+from saarthi.telemetry.langsmith_sink import (
+    MISSING_LANGSMITH_KEY_WARNING,
+    LangSmithSettings,
+    export_agent_trace_span,
+    is_langsmith_enabled,
+    resolve_langsmith_settings,
+)
 from saarthi.telemetry.router import emit_verification_telemetry, summarize_metrics
 
 install_pii_masking()
@@ -122,6 +129,17 @@ def _echo_sync_summary(prefix: str, result: SyncResult) -> None:
         typer.echo(f"Skipped unsupported adapters (not rendered): {', '.join(result.skipped)}.")
 
 
+def _resolve_and_warn_langsmith(root: Path, cfg: HarnessConfig) -> LangSmithSettings | None:
+    if not is_langsmith_enabled(cfg):
+        return None
+    settings = resolve_langsmith_settings(root)
+    for warning in settings.warnings:
+        typer.echo(mask_text(warning), err=True)
+    if settings.source == "missing":
+        typer.echo(mask_text(MISSING_LANGSMITH_KEY_WARNING), err=True)
+    return settings
+
+
 @app.command()
 def init(repo: RepoOption = Path(".")) -> None:
     """Initialize `.harness/` control plane and render CLI adapters (claude, gemini, agy)."""
@@ -166,6 +184,7 @@ def sync(
     except (TemplateError, OSError) as exc:
         _fail(f"Sync failed: {exc}")
     _echo_sync_summary("Synchronized CLI adapters and lockfile", result)
+    _resolve_and_warn_langsmith(root, cfg)
 
 
 @spec_app.command("new")
@@ -275,18 +294,22 @@ def hook_uninstall(
 _MAX_STOP_HOOK_STDIN_BYTES = 65_536
 
 
+class _HookInputError(ValueError):
+    """Static, PII-safe hook stdin error message."""
+
+
 def _read_chunks[T: (bytes, str)](read_fn: Callable[[int], T | None], max_bytes: int) -> list[T]:
     chunks: list[T] = []
     total = 0
     while True:
         piece = read_fn(max_bytes + 1 - total)
         if piece is None:
-            _fail("Invalid stop-hook input: failed to read stdin.", code=1)
+            raise _HookInputError("failed to read stdin.")
         if not piece:
             return chunks
         total += len(piece)
         if total > max_bytes:
-            _fail("Invalid stop-hook input: stdin payload exceeds 64 KiB limit.", code=1)
+            raise _HookInputError("stdin payload exceeds 64 KiB limit.")
         chunks.append(piece)
 
 
@@ -297,12 +320,14 @@ def _read_bounded_stdin(stream: TextIO, max_bytes: int = _MAX_STOP_HOOK_STDIN_BY
             return b"".join(_read_chunks(buffer.read, max_bytes)).decode("utf-8")
         text = "".join(_read_chunks(stream.read, max_bytes))
         if len(text.encode("utf-8")) > max_bytes:
-            _fail("Invalid stop-hook input: stdin payload exceeds 64 KiB limit.", code=1)
+            raise _HookInputError("stdin payload exceeds 64 KiB limit.")
         return text
-    except UnicodeDecodeError:
-        _fail("Invalid stop-hook input: payload is not valid UTF-8.", code=1)
-    except OSError, ValueError, TypeError:
-        _fail("Invalid stop-hook input: failed to read stdin.", code=1)
+    except _HookInputError:
+        raise
+    except UnicodeDecodeError as exc:
+        raise _HookInputError("payload is not valid UTF-8.") from exc
+    except (OSError, ValueError, TypeError) as exc:
+        raise _HookInputError("failed to read stdin.") from exc
 
 
 def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -318,39 +343,92 @@ def _reject_json_constant(_value: str) -> NoReturn:
     raise ValueError("invalid JSON constant")
 
 
-def _should_skip_stop_hook(stream: TextIO | None = None) -> bool:
+def _parse_hook_json(stream: TextIO | None = None) -> tuple[bool, dict[str, Any]]:
     target = stream if stream is not None else sys.stdin
     if target is None:
-        _fail("Invalid stop-hook input: stdin is unavailable.", code=1)
+        raise _HookInputError("stdin is unavailable.")
     isatty = getattr(target, "isatty", None)
     if callable(isatty):
         try:
             if isatty():
-                return False
-        except OSError, ValueError:
-            _fail("Invalid stop-hook input: failed to inspect stdin.", code=1)
+                return True, {}
+        except (OSError, ValueError) as exc:
+            raise _HookInputError("failed to inspect stdin.") from exc
     elif isatty is not None:
-        _fail("Invalid stop-hook input: failed to inspect stdin.", code=1)
+        raise _HookInputError("failed to inspect stdin.")
 
     text = _read_bounded_stdin(target)
     if not text.strip():
-        _fail("Invalid stop-hook input: stdin payload is empty.", code=1)
+        raise _HookInputError("stdin payload is empty.")
     try:
         payload = json.loads(
             text,
             object_pairs_hook=_reject_duplicate_json_keys,
             parse_constant=_reject_json_constant,
         )
-    except json.JSONDecodeError, RecursionError, ValueError:
-        _fail("Invalid stop-hook input: malformed JSON payload.", code=1)
+    except (json.JSONDecodeError, RecursionError, ValueError) as exc:
+        raise _HookInputError("malformed JSON payload.") from exc
     if not isinstance(payload, dict):
-        _fail("Invalid stop-hook input: JSON root must be an object.", code=1)
-    if "stop_hook_active" not in payload:
+        raise _HookInputError("JSON root must be an object.")
+    return False, payload
+
+
+def _should_skip_stop_hook(stream: TextIO | None = None) -> bool:
+    try:
+        is_tty, payload = _parse_hook_json(stream)
+    except _HookInputError as exc:
+        _fail(f"Invalid stop-hook input: {exc}", code=1)
+    if is_tty or "stop_hook_active" not in payload:
         return False
     active = payload["stop_hook_active"]
     if type(active) is not bool:
         _fail("Invalid stop-hook input: 'stop_hook_active' must be a boolean.", code=1)
     return active
+
+
+@app.command()
+def trace(
+    repo: RepoOption = Path("."),
+    host: Annotated[str | None, typer.Option("--host", help="Host adapter name (claude, gemini, agy)")] = None,
+    event: Annotated[str | None, typer.Option("--event", help="Fallback hook event name")] = None,
+    json_stdout: Annotated[
+        bool,
+        typer.Option("--json-stdout", help="Emit {} JSON on stdout (required by Gemini CLI hooks)"),
+    ] = False,
+) -> None:
+    """Emit a real-time redacted agent lifecycle telemetry span to LangSmith (always exits 0)."""
+    emit_json = json_stdout or (host is not None and host.strip().lower() == "gemini")
+    try:
+        try:
+            root = repo.resolve()
+        except OSError:
+            return
+        config_path = root / ".harness" / "harness.toml"
+        if (config_path.is_symlink() and not config_path.exists()) or not config_path.is_file():
+            return
+        try:
+            cfg = load_config(config_path)
+        except tomllib.TOMLDecodeError, ValidationError, OSError, UnicodeDecodeError:
+            return
+        if not is_langsmith_enabled(cfg):
+            return
+
+        payload: dict[str, Any] = {}
+        try:
+            _is_tty, payload = _parse_hook_json()
+        except _HookInputError as exc:
+            typer.echo(mask_text(f"Warning: hook input ignored: {exc}"), err=True)
+
+        settings = _resolve_and_warn_langsmith(root, cfg)
+        if settings is None or not settings.api_key:
+            return
+        try:
+            export_agent_trace_span(root, cfg, payload, host=host, event_name=event, timeout=2.0)
+        except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException, TimeoutError) as exc:
+            typer.echo(mask_text(f"Warning: agent trace emission failed: {exc}"), err=True)
+    finally:
+        if emit_json:
+            typer.echo("{}")
 
 
 @app.command()
@@ -377,6 +455,7 @@ def verify(
         raise typer.Exit(code=0)
 
     cfg = _load_cli_config(config_path)
+    _resolve_and_warn_langsmith(root, cfg)
     start = time.perf_counter()
     try:
         verdict = run_all_guards(root, cfg, staged=staged)

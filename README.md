@@ -71,9 +71,9 @@ saarthi sync
 
 | Adapter | Generated Files | Hook Configured |
 | --- | --- | --- |
-| `claude` | `CLAUDE.md`, `.claude/settings.json`, `.claude/skills/`, `.claude/agents/`, `.claude/commands/` | `Stop` & `SubagentStop` -> `saarthi verify --stop-hook` |
-| `gemini` | `GEMINI.md`, `.geminiignore`, `.gemini/policies/security.toml`, `.gemini/settings.json`, `.gemini/skills/`, `.gemini/agents/`, `.gemini/commands/` | `AfterAgent` -> `saarthi verify --stop-hook` |
-| `agy` | `AGENTS.md`, `.agents/settings.json`, `.agents/skills/` | `AfterAgent` -> `saarthi verify` |
+| `claude` | `CLAUDE.md`, `.claude/settings.json`, `.claude/skills/`, `.claude/agents/`, `.claude/commands/` | `Stop` & `SubagentStop` -> `saarthi verify --stop-hook`; when LangSmith enabled, non-secret OTEL `env` + `saarthi trace` on lifecycle events |
+| `gemini` | `GEMINI.md`, `.geminiignore`, `.gemini/policies/security.toml`, `.gemini/settings.json`, `.gemini/skills/`, `.gemini/agents/`, `.gemini/commands/` | `AfterAgent` -> `saarthi verify --stop-hook`; when LangSmith enabled, non-secret `telemetry` + `saarthi trace --json-stdout` on lifecycle events |
+| `agy` | `AGENTS.md`, `.agents/settings.json`, `.agents/skills/` | `AfterAgent` -> `saarthi verify`; when LangSmith enabled, `saarthi trace` on lifecycle events (no native OTEL schema) |
 
 *(Note: `codex` is accepted in `.harness/harness.toml` `adapters` configuration but is skipped by `sync_workspace` as unsupported.)*
 
@@ -91,7 +91,7 @@ When Claude Code (`Stop` / `SubagentStop`) or Gemini CLI (`AfterAgent`) invokes 
 
 1. **`spec-gate`**: Requires an approved spec (`status: approved`) under `workflow.specs_dir` and ensures all modified non-exempt files are declared in `## Target Files` of the active `spec.md`.
 2. **`minimal-diff`**: Blocks edits to `protected_paths` and enforces `max_files` and `max_lines` budgets.
-3. **`privacy-gate`**: Blocks staging/exposing `security.blocked_paths`, scans diffs/working files for hardcoded secret patterns and Python AST `print`/`logger` leaks of `sensitive_fields`, and scans configured `log_globs`.
+3. **`privacy-gate`**: Blocks staging/exposing `security.blocked_paths`, enforces that `.gitignore` exists and ignores `.env*`, `*.pem`, `*.key`, and `**/secrets/**`, scans diffs/working files for hardcoded secret patterns and Python AST `print`/`logger` leaks of `sensitive_fields`, and scans configured `log_globs`.
 4. **Path-Scoped Language Checks**: Runs configured `lint` and `test` commands (`[[commands]]`) matching changed file globs.
 
 ### Exit Codes
@@ -115,6 +115,7 @@ When Claude Code (`Stop` / `SubagentStop`) or Gemini CLI (`AfterAgent`) invokes 
 | `saarthi hook install [--repo PATH] [--force]` | Install `.git/hooks/pre-commit` (`saarthi verify --staged`) |
 | `saarthi hook uninstall [--repo PATH] [--force]` | Remove Saarthi-managed pre-commit hook |
 | `saarthi verify [--repo PATH] [--staged] [--stop-hook]` | Run spec, diff-budget, privacy, and language gates |
+| `saarthi trace [--repo PATH] [--host HOST] [--event EVENT] [--json-stdout]` | Emit a non-blocking, redacted agent lifecycle span to LangSmith (`always exits 0`) |
 | `saarthi stats [--repo PATH]` | Summarize local verification runs from `.harness/metrics.jsonl` |
 | `saarthi eval [--repo PATH] [--evals-file PATH] [--agent-cmd CMD]` | Run golden benchmark tasks in isolated Git worktrees |
 
@@ -128,8 +129,38 @@ Key sections managed in `.harness/harness.toml`:
 - `[[commands]]` — path-scoped `format`, `lint`, and `test` commands
 - `[skills]` & `[skills.minimal_diff]` — enabled skills, `max_files`, `max_lines`, `protected_paths`
 - `[adversarial]` — `enabled`, `mode`, `attack_tracks`, `exploit_tests_dir`
-- `[observability]` — `mode` (`"local"`, `"langsmith"`, `"dual"`), local `metrics_file` (`.harness/metrics.jsonl`), and redacted LangSmith OTLP settings (`saarthi sync --langsmith` / `--local`)
+- `[observability]` & `[observability.langsmith]` — `mode` (`"local"`, `"langsmith"`, `"dual"`), local `metrics_file` (`.harness/metrics.jsonl`), and non-secret LangSmith toggle (`enabled = false`, `redact_payloads = true`). `.harness/harness.toml` never stores API keys, headers, or LangSmith endpoints/projects.
 - `[hooks.pre_commit]` — `run_lint`, `run_tests`
+
+## LangSmith Observability & `.env` Setup
+
+Secrets and routing configuration live in environment variables or `<repo_root>/.env` (never in `.harness/harness.toml` or adapter settings files):
+
+1. Ensure `.gitignore` ignores `.env*`, `*.pem`, `*.key`, and `**/secrets/**` (enforced by `privacy-gate` during `saarthi verify`).
+2. Create `.env` in your repository root (or export the variables in your shell environment; shell environment variables take precedence over `.env`):
+
+   ```dotenv
+   LANGSMITH_API_KEY=lsv2_pt_your_key_here
+   # Optional overrides:
+   # LANGSMITH_PROJECT=agent-harness
+   # LANGSMITH_ENDPOINT=https://api.smith.langchain.com/otel
+   # Optional native host OTEL headers (if enabling host CLI OTLP export directly):
+   # OTEL_EXPORTER_OTLP_HEADERS="x-api-key=lsv2_pt_your_key_here"
+   # GEMINI_TELEMETRY_OTLP_HEADERS='{"x-api-key":"lsv2_pt_your_key_here"}'
+   ```
+
+3. Enable LangSmith telemetry and re-render adapters:
+
+   ```bash
+   saarthi sync --langsmith
+   ```
+
+   If LangSmith is enabled in `.harness/harness.toml` and neither `LANGSMITH_API_KEY` in the environment nor `.env` provides a key, `saarthi sync`, `saarthi verify`, and `saarthi trace` emit a non-blocking warning to `stderr` that LangSmith telemetry will not work.
+
+### How Real-Time Agent Tracing Works
+
+- **Lifecycle hook tracing (`saarthi trace`)**: When LangSmith is enabled, `saarthi sync` wires `saarthi trace` into agent lifecycle hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `SubagentStop` for `claude`; `BeforeAgent`, `BeforeTool`, `AfterTool`, `AfterAgent` for `gemini` and `agy`) so events stream to LangSmith as the agent runs. When `redact_payloads = true` (default), prompt contents and tool arguments/outputs are omitted and session IDs are SHA-256 hashed. `saarthi trace` always exits `0` so telemetry issues never block the agent.
+- **Native OTEL settings**: `claude` receives non-secret `env` OTEL flags and `gemini` receives non-secret `telemetry` settings (`logPrompts: false` when `redact_payloads = true`), while auth headers stay in `.env` / shell env (`OTEL_EXPORTER_OTLP_HEADERS`, `GEMINI_TELEMETRY_OTLP_HEADERS`). `agy` has no native OTEL schema in `.agents/settings.json` and uses `saarthi trace` + `saarthi verify` lifecycle hooks.
 
 ## Development
 
