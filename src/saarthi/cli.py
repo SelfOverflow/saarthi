@@ -6,6 +6,7 @@ import sys
 import time
 import tomllib
 import urllib.error
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, NoReturn, TextIO
 
@@ -274,34 +275,73 @@ def hook_uninstall(
 _MAX_STOP_HOOK_STDIN_BYTES = 65_536
 
 
+def _read_chunks[T: (bytes, str)](read_fn: Callable[[int], T | None], max_bytes: int) -> list[T]:
+    chunks: list[T] = []
+    total = 0
+    while True:
+        piece = read_fn(max_bytes + 1 - total)
+        if piece is None:
+            _fail("Invalid stop-hook input: failed to read stdin.", code=1)
+        if not piece:
+            return chunks
+        total += len(piece)
+        if total > max_bytes:
+            _fail("Invalid stop-hook input: stdin payload exceeds 64 KiB limit.", code=1)
+        chunks.append(piece)
+
+
 def _read_bounded_stdin(stream: TextIO, max_bytes: int = _MAX_STOP_HOOK_STDIN_BYTES) -> str:
     try:
         buffer = getattr(stream, "buffer", None)
         if buffer is not None:
-            raw: bytes = buffer.read(max_bytes + 1)
-            if len(raw) > max_bytes:
-                _fail("Invalid stop-hook input: stdin payload exceeds 64 KiB limit.", code=1)
-            return raw.decode("utf-8")
-        text = stream.read(max_bytes + 1)
-        if len(text) > max_bytes or len(text.encode("utf-8")) > max_bytes:
+            return b"".join(_read_chunks(buffer.read, max_bytes)).decode("utf-8")
+        text = "".join(_read_chunks(stream.read, max_bytes))
+        if len(text.encode("utf-8")) > max_bytes:
             _fail("Invalid stop-hook input: stdin payload exceeds 64 KiB limit.", code=1)
         return text
     except UnicodeDecodeError:
         _fail("Invalid stop-hook input: payload is not valid UTF-8.", code=1)
-    except OSError, ValueError:
+    except OSError, ValueError, TypeError:
         _fail("Invalid stop-hook input: failed to read stdin.", code=1)
+
+
+def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate key")
+        obj[key] = value
+    return obj
+
+
+def _reject_json_constant(_value: str) -> NoReturn:
+    raise ValueError("invalid JSON constant")
 
 
 def _should_skip_stop_hook(stream: TextIO | None = None) -> bool:
     target = stream if stream is not None else sys.stdin
-    if hasattr(target, "isatty") and target.isatty():
-        return False
+    if target is None:
+        _fail("Invalid stop-hook input: stdin is unavailable.", code=1)
+    isatty = getattr(target, "isatty", None)
+    if callable(isatty):
+        try:
+            if isatty():
+                return False
+        except OSError, ValueError:
+            _fail("Invalid stop-hook input: failed to inspect stdin.", code=1)
+    elif isatty is not None:
+        _fail("Invalid stop-hook input: failed to inspect stdin.", code=1)
+
     text = _read_bounded_stdin(target)
     if not text.strip():
         _fail("Invalid stop-hook input: stdin payload is empty.", code=1)
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
+        payload = json.loads(
+            text,
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_json_constant,
+        )
+    except json.JSONDecodeError, RecursionError, ValueError:
         _fail("Invalid stop-hook input: malformed JSON payload.", code=1)
     if not isinstance(payload, dict):
         _fail("Invalid stop-hook input: JSON root must be an object.", code=1)
