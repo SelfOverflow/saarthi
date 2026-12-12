@@ -1,0 +1,13 @@
+default_agent_command: 'agy -p "{prompt}"'
+tasks:
+  - id: write-spec-target-files
+    eval_type: feature_prep
+    timeout_seconds: 120
+    prompt: |
+      Run /write-spec {slug} (read .harness/specs/{slug}/requirements.md and author .harness/specs/{slug}/spec.md).
+      Keep status: draft and do not modify source or test code files.
+    feature_prep:
+      slug: eval-prep-demo
+      artifacts:
+        - spec
+      allowed_new_paths: []
