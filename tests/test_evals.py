@@ -1,3 +1,4 @@
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -87,3 +88,74 @@ def test_cli_eval_command_reads_yaml_and_reports_results(tmp_path: Path) -> None
     res = runner.invoke(app, ["eval", "--repo", str(tmp_path)])
     assert res.exit_code == 0
     assert "1/1 passed" in res.output
+
+
+def test_cli_eval_feature_prep_exit_codes_and_redacted_output(tmp_path: Path) -> None:
+    _setup_eval_repo(tmp_path)
+    prep_spec = tmp_path / ".harness" / "specs" / "prep-demo" / "spec.md"
+    prep_spec.parent.mkdir(parents=True, exist_ok=True)
+    prep_spec.write_text("---\nstatus: draft\n---\n# Demo\n\n## Target Files\n", encoding="utf-8")
+
+    good_guard = (
+        f"{sys.executable} -c \"open('calc.py', 'w').write('def add(a: int, b: int) -> int:\\n    return a + b\\n')\""
+    )
+    good_prep_src = (
+        "from pathlib import Path; Path('.harness/specs/prep-demo/spec.md').write_text("
+        "'---\\nstatus: draft\\n---\\n# Demo\\n\\n## Target Files\\n- `calc.py`\\n"
+        "## Data\\nOK\\n## Security\\nOK\\n## Verification Matrix\\nOK\\n', encoding='utf-8')"
+    )
+    evals_yaml = tmp_path / ".harness" / "evals.yaml"
+    prep_cfg = {"slug": "prep-demo", "artifacts": ["spec"]}
+    evals_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "tasks": [
+                    {"id": "impl-guard", "prompt": "Fix add", "agent_command": good_guard},
+                    {
+                        "id": "prep-pass",
+                        "prompt": "Spec",
+                        "agent_command": f"{sys.executable} -c {shlex.quote(good_prep_src)}",
+                        "eval_type": "feature_prep",
+                        "feature_prep": prep_cfg,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_pass = runner.invoke(app, ["eval", "--repo", str(tmp_path)])
+    assert res_pass.exit_code == 0 and "2/2 passed" in res_pass.output
+
+    bad_email = "leak" + "@example.com"
+    bad_prep_src = (
+        f"from pathlib import Path; Path('.harness/specs/prep-demo/spec.md').write_text("
+        f"'---\\nstatus: approved\\n---\\n# Demo\\n\\n## Target Files\\nContact {bad_email}\\n', encoding='utf-8')"
+    )
+    evals_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "tasks": [
+                    {"id": "impl-guard", "prompt": "Fix add", "agent_command": good_guard},
+                    {
+                        "id": "prep-fail",
+                        "prompt": "Bad spec",
+                        "agent_command": f"{sys.executable} -c {shlex.quote(bad_prep_src)}",
+                        "eval_type": "feature_prep",
+                        "feature_prep": prep_cfg,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_fail = runner.invoke(app, ["eval", "--repo", str(tmp_path)])
+    assert res_fail.exit_code == 2 and "1/2 passed" in res_fail.output
+    assert bad_email not in res_fail.output
+    assert len([ln for ln in res_fail.output.splitlines() if ln.startswith("       [")]) >= 3
+
+    evals_yaml.write_text(
+        yaml.safe_dump({"tasks": [{"id": "bad", "prompt": "x", "eval_type": "feature_prep"}]}), encoding="utf-8"
+    )
+    assert runner.invoke(app, ["eval", "--repo", str(tmp_path)]).exit_code == 1
+    evals_yaml.write_text("tasks: [unclosed\n", encoding="utf-8")
+    assert runner.invoke(app, ["eval", "--repo", str(tmp_path)]).exit_code == 1

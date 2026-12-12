@@ -42,7 +42,7 @@ class ActiveSpec:
     status: str
 
 
-def _extract_target_files(markdown_text: str) -> list[str]:
+def extract_target_files(markdown_text: str) -> list[str]:
     """Extract file paths from bullet lists or Markdown tables under `Target Files`."""
     targets: list[str] = []
     in_section = False
@@ -84,16 +84,58 @@ def _extract_target_files(markdown_text: str) -> list[str]:
     return targets
 
 
-def _is_approved(markdown_text: str) -> bool:
+_extract_target_files = extract_target_files
+
+
+def extract_frontmatter_status(markdown_text: str) -> str | None:
+    """Extract lowercased `status` from closed leading YAML frontmatter, or None."""
     lines = [ln.strip() for ln in markdown_text.splitlines()]
     if not lines or lines[0] != "---":
-        return False
+        return None
+    status_value: str | None = None
     for line in lines[1:]:
         if line == "---":
-            break
-        if re.match(r"^status:\s*approved\s*$", line, re.IGNORECASE):
-            return True
-    return False
+            return status_value
+        match = re.match(r"^status:\s*(.+?)\s*$", line, re.IGNORECASE)
+        if match:
+            status_value = match.group(1).strip().strip("'\"").lower() or None
+    return None
+
+
+def extract_section_lines(
+    markdown_text: str,
+    heading_pattern: str,
+    *,
+    stop_at_max_level: int = 2,
+) -> list[str] | None:
+    """Return non-empty body lines under a matching heading, or None if the heading is absent."""
+    heading_rx = re.compile(rf"^#{{2,3}}\s+{heading_pattern}", re.IGNORECASE)
+    in_section = False
+    in_fence = False
+    collected: list[str] = []
+
+    for raw_line in markdown_text.splitlines():
+        stripped = raw_line.strip()
+        if not in_section:
+            if heading_rx.match(stripped):
+                in_section = True
+            continue
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            collected.append(stripped)
+            continue
+        if not in_fence:
+            heading_match = re.match(r"^(#{1,6})(?:\s|$)", stripped)
+            if heading_match and len(heading_match.group(1)) <= stop_at_max_level:
+                break
+        if stripped:
+            collected.append(stripped)
+
+    return collected if in_section else None
+
+
+def _is_approved(markdown_text: str) -> bool:
+    return extract_frontmatter_status(markdown_text) == "approved"
 
 
 def create_spec_bundle(specs_dir: Path, slug: str, title: str) -> SpecBundle:

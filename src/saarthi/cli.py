@@ -529,7 +529,8 @@ def run_evals(
         status = "PASS" if item.verdict.passed else "FAIL"
         typer.echo(f"[{status}] {item.task_id} ({item.duration_ms}ms)")
         if not item.verdict.passed and item.verdict.reason:
-            typer.echo(f"       {mask_text(item.verdict.reason)}")
+            for line in item.verdict.reason.splitlines():
+                typer.echo(f"       {mask_text(line)}")
 
     typer.echo(f"Eval summary: {report.passed}/{report.total} passed.")
     if report.passed < report.total:
