@@ -125,6 +125,9 @@ def test_cli_eval_feature_prep_exit_codes_and_redacted_output(tmp_path: Path) ->
     )
     res_pass = runner.invoke(app, ["eval", "--repo", str(tmp_path)])
     assert res_pass.exit_code == 0 and "2/2 passed" in res_pass.output
+    assert "[--------------------] 0/2 (0%) Running impl-guard..." in res_pass.output
+    assert "[##########----------] 1/2 (50%)" in res_pass.output
+    assert "[####################] 2/2 (100%)" in res_pass.output
 
     bad_email = "leak" + "@example.com"
     bad_prep_src = (

@@ -11,3 +11,14 @@ tasks:
       artifacts:
         - spec
       allowed_new_paths: []
+
+  - id: write-spec-strict-bullets
+    eval_type: feature_prep
+    timeout_seconds: 120
+    prompt: |
+      Run /write-spec {slug}.
+    feature_prep:
+      slug: eval-prep-bullets-trap
+      artifacts:
+        - spec
+      allowed_new_paths: []

@@ -1,1 +1,1 @@
-Use the spec-architect subagent to author .harness/specs/<slug>/spec.md with an explicit Target Files allowlist.
+Use the spec-architect subagent to author .harness/specs/<slug>/spec.md with an explicit Target Files allowlist. Ensure that the files under Target Files stay in a bulleted format, and no other formatting should be done.

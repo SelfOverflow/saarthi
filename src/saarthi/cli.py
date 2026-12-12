@@ -16,7 +16,7 @@ from jinja2 import TemplateError
 from pydantic import ValidationError
 
 from saarthi.config import HarnessConfig, detect_language_profiles, load_config, save_config
-from saarthi.evals.worktree_runner import load_eval_suite, run_eval_suite
+from saarthi.evals.worktree_runner import EvalTask, TaskEvalResult, load_eval_suite, run_eval_suite
 from saarthi.guards.git_utils import GitRepoError
 from saarthi.guards.runner import run_all_guards
 from saarthi.hooks import HookError, install_pre_commit_hook, uninstall_pre_commit_hook
@@ -491,6 +491,12 @@ def stats(repo: RepoOption = Path(".")) -> None:
     )
 
 
+def _format_progress_bar(completed: int, total: int, width: int = 20) -> str:
+    filled = int(width * completed / total) if total else width
+    pct = int(100 * completed / total) if total else 100
+    return f"[{'#' * filled}{'-' * (width - filled)}] {completed}/{total} ({pct}%)"
+
+
 @app.command("eval")
 def run_evals(
     repo: RepoOption = Path("."),
@@ -509,9 +515,23 @@ def run_evals(
     target_yaml = evals_file or (root / ".harness" / "evals.yaml")
     _check_file_path(target_yaml, "eval suite", require_exists=True)
 
+    def _on_start(idx: int, total: int, task: EvalTask) -> None:
+        typer.echo(f"{_format_progress_bar(idx - 1, total)} Running {task.id}...", err=True)
+
+    def _on_complete(idx: int, total: int, result: TaskEvalResult) -> None:
+        status = "PASS" if result.verdict.passed else "FAIL"
+        bar = _format_progress_bar(idx, total)
+        typer.echo(f"{bar} [{status}] {result.task_id} ({result.duration_ms}ms)", err=True)
+
     try:
         suite = load_eval_suite(target_yaml)
-        report = run_eval_suite(root, suite, agent_command_override=agent_cmd)
+        report = run_eval_suite(
+            root,
+            suite,
+            agent_command_override=agent_cmd,
+            on_task_start=_on_start,
+            on_task_complete=_on_complete,
+        )
     except (
         yaml.YAMLError,
         ValidationError,

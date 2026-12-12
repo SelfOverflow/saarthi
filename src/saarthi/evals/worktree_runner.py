@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -133,12 +134,18 @@ def run_eval_suite(
     repo_root: Path,
     suite: EvalSuite,
     agent_command_override: str | None = None,
+    *,
+    on_task_start: Callable[[int, int, EvalTask], None] | None = None,
+    on_task_complete: Callable[[int, int, TaskEvalResult], None] | None = None,
 ) -> EvalReport:
     """Execute each task in an isolated detached git worktree and grade via guards or feature_prep."""
     config = load_config(repo_root / ".harness" / "harness.toml")
     results: list[TaskEvalResult] = []
+    total_tasks = len(suite.tasks)
 
-    for task in suite.tasks:
+    for idx, task in enumerate(suite.tasks, start=1):
+        if on_task_start is not None:
+            on_task_start(idx, total_tasks, task)
         wt_parent = Path(tempfile.mkdtemp(prefix=f"saarthi-eval-{task.id}-"))
         wt_dir = wt_parent / "repo"
         start = time.perf_counter()
@@ -178,44 +185,41 @@ def run_eval_suite(
                     timeout=task.timeout_seconds,
                 )
             except subprocess.TimeoutExpired:
-                duration_ms = int((time.perf_counter() - start) * 1000)
                 slug = task.feature_prep.slug if task.feature_prep is not None else ""
-                results.append(
-                    TaskEvalResult(
-                        task_id=task.id,
-                        verdict=GateVerdict(
-                            passed=False,
-                            spec_slug=slug,
-                            reason=f"[agent-timeout] Agent command timed out after {task.timeout_seconds}s",
-                        ),
-                        duration_ms=duration_ms,
-                        agent_exit_code=-1,
-                    )
-                )
-                continue
-
-            if task.eval_type == "feature_prep" and task.feature_prep is not None:
-                verdict = grade_feature_prep(
-                    wt_dir,
-                    config,
-                    task.feature_prep,
-                    baseline_hashes=baseline_hashes,
-                    baseline_blocked=baseline_blocked,
-                    baseline_extra_hashes=baseline_extra_hashes,
-                    agent_exit_code=proc.returncode,
+                task_result = TaskEvalResult(
+                    task_id=task.id,
+                    verdict=GateVerdict(
+                        passed=False,
+                        spec_slug=slug,
+                        reason=f"[agent-timeout] Agent command timed out after {task.timeout_seconds}s",
+                    ),
+                    duration_ms=int((time.perf_counter() - start) * 1000),
+                    agent_exit_code=-1,
                 )
             else:
-                verdict = run_all_guards(wt_dir, config)
+                if task.eval_type == "feature_prep" and task.feature_prep is not None:
+                    verdict = grade_feature_prep(
+                        wt_dir,
+                        config,
+                        task.feature_prep,
+                        baseline_hashes=baseline_hashes,
+                        baseline_blocked=baseline_blocked,
+                        baseline_extra_hashes=baseline_extra_hashes,
+                        agent_exit_code=proc.returncode,
+                    )
+                else:
+                    verdict = run_all_guards(wt_dir, config)
 
-            duration_ms = int((time.perf_counter() - start) * 1000)
-            results.append(
-                TaskEvalResult(
+                task_result = TaskEvalResult(
                     task_id=task.id,
                     verdict=verdict,
-                    duration_ms=duration_ms,
+                    duration_ms=int((time.perf_counter() - start) * 1000),
                     agent_exit_code=proc.returncode,
                 )
-            )
+
+            results.append(task_result)
+            if on_task_complete is not None:
+                on_task_complete(idx, total_tasks, task_result)
         finally:
             subprocess.run(
                 ["git", "worktree", "remove", "--force", str(wt_dir)],
