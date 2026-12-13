@@ -74,6 +74,14 @@ def test_cli_init_spec_and_verify_flow(tmp_path: Path) -> None:
     res_spec = runner.invoke(app, ["spec", "new", "auth-flow", "--title", "Auth Flow", "--repo", str(tmp_path)])
     assert res_spec.exit_code == 0
 
+    res_empty_approve = runner.invoke(app, ["spec", "approve", "auth-flow", "--repo", str(tmp_path)])
+    assert res_empty_approve.exit_code == 1 and "Traceback" not in res_empty_approve.output
+
+    spec_file = tmp_path / ".harness" / "specs" / "auth-flow" / "spec.md"
+    spec_file.write_text(
+        "---\nstatus: draft\n---\n# Technical Spec: Auth Flow\n\n## Target Files\n- `src/auth.py`\n",
+        encoding="utf-8",
+    )
     res_approve = runner.invoke(app, ["spec", "approve", "auth-flow", "--repo", str(tmp_path)])
     assert res_approve.exit_code == 0
 

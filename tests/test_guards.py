@@ -251,7 +251,6 @@ def test_run_all_guards_staged_empty_and_blocked_paths_hard_block(tmp_path: Path
     specs_dir = tmp_path / ".harness" / "specs"
     bundle = create_spec_bundle(specs_dir, slug="env-test", title="Env")
     bundle.spec.write_text("---\nstatus: approved\n---\n## Target Files\n- `.env`\n", encoding="utf-8")
-    approve_spec(specs_dir, "env-test")
     cfg.workflow.exempt_paths.append(".env")
 
     subprocess.run(["git", "add", "-f", ".env"], cwd=tmp_path, check=True)
@@ -348,3 +347,126 @@ def test_privacy_gate_enforces_gitignore_coverage(tmp_path: Path) -> None:
     subprocess.run(["git", "add", "app.py", ".gitignore"], cwd=repo, check=True)
     v_st = run_all_guards(repo, HarnessConfig(), staged=True)
     assert v_st.passed is False and "[privacy-gate]" in v_st.reason
+
+
+def test_run_all_guards_allows_valid_new_files_globs_and_dirs(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    specs_dir = tmp_path / ".harness" / "specs"
+    bundle = create_spec_bundle(specs_dir, slug="valid-targets", title="Valid")
+    bundle.spec.write_text(
+        "---\nstatus: approved\n---\n## Target Files\n- `src/new_file.py`\n- `src/**/*.py`\n- `assets/`\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "new_file.py").write_text("x = 1\n", encoding="utf-8")
+
+    cfg = HarnessConfig()
+    assert run_all_guards(tmp_path, cfg, staged=False).passed is True
+    subprocess.run(["git", "add", "src/new_file.py"], cwd=tmp_path, check=True)
+    assert run_all_guards(tmp_path, cfg, staged=True).passed is True
+
+
+@pytest.mark.parametrize(
+    ("spec_body", "expected_gate", "expected_text"),
+    [
+        ("# Missing section\n", "[spec-gate]", "Missing '## Target Files'"),
+        ("## Target Files\n\n", "[spec-gate]", "must declare at least one target entry"),
+        ("## Target Files\n- `<file>`\n", "[spec-gate]", "Unreplaced placeholder"),
+        ("## Target Files\n- `TODO`\n", "[spec-gate]", "Unreplaced placeholder"),
+        ("## Target Files\n- `...`\n", "[spec-gate]", "Unreplaced placeholder"),
+        ("## Target Files\n- `path/to/file.py`\n", "[spec-gate]", "Unreplaced placeholder"),
+        ("## Target Files\n- `../x`\n", "[spec-gate]", "Unsafe or invalid target path"),
+        ("## Target Files\n- `/etc/passwd`\n", "[spec-gate]", "Unsafe or invalid target path"),
+        ("## Target Files\n- `src\\a.py`\n", "[spec-gate]", "Unsafe or invalid target path"),
+        ("## Target Files\n- `bad\x00path.py`\n", "[spec-gate]", "Unsafe or invalid target path"),
+        ("## Target Files\n- `.env`\n", "[privacy-gate]", "blocked security policy"),
+        ("## Target Files\n- `secrets/`\n", "[privacy-gate]", "blocked security policy"),
+        ("## Target Files\n- `a.pem`\n", "[privacy-gate]", "blocked security policy"),
+        ("## Target Files\n- `migrations/001.sql`\n", "[spec-gate]", "protected path policy"),
+        ("## Target Files\n- `terraform/main.tf`\n", "[spec-gate]", "protected path policy"),
+        ("## Target Files\n- `migrations/`\n", "[spec-gate]", "protected path policy"),
+        ("## Target Files\n- `../user@example.com`\n", "[spec-gate]", "[REDACTED]"),
+    ],
+)
+def test_run_all_guards_rejects_invalid_active_spec_targets_in_both_modes(
+    tmp_path: Path, spec_body: str, expected_gate: str, expected_text: str
+) -> None:
+    _init_git_repo(tmp_path)
+    specs_dir = tmp_path / ".harness" / "specs"
+    bundle = create_spec_bundle(specs_dir, slug="bad-active", title="Bad Active")
+    bundle.spec.write_text(f"---\nstatus: approved\n---\n{spec_body}", encoding="utf-8")
+
+    # Even exempt-only changes (README.md) must fail when active spec is malformed
+    (tmp_path / "README.md").write_text("# Updated\n", encoding="utf-8")
+    cfg = HarnessConfig()
+
+    v_wt = run_all_guards(tmp_path, cfg, staged=False)
+    assert v_wt.passed is False
+    assert v_wt.spec_slug == "bad-active"
+    assert expected_gate in v_wt.reason and expected_text in v_wt.reason
+    assert "user@example.com" not in v_wt.reason
+
+    subprocess.run(["git", "add", "README.md"], cwd=tmp_path, check=True)
+    v_st = run_all_guards(tmp_path, cfg, staged=True)
+    assert v_st.passed is False
+    assert v_st.spec_slug == "bad-active"
+    assert expected_gate in v_st.reason and expected_text in v_st.reason
+    assert "user@example.com" not in v_st.reason
+
+
+def test_run_all_guards_rejects_symlinks_plan_targets_custom_policies_and_unreadable_spec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text("x = 1\n", encoding="utf-8")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "escape.py").symlink_to(outside / "secret.py")
+    (repo / "broken.py").symlink_to(repo / "missing.py")
+    (repo / "README.md").write_text("# Updated\n", encoding="utf-8")
+
+    specs_dir = repo / ".harness" / "specs"
+    bundle = create_spec_bundle(specs_dir, slug="edge-guards", title="Edge Guards")
+    cfg = HarnessConfig()
+    cfg.security.blocked_paths = [*cfg.security.blocked_paths, "vault/**"]
+    cfg.skills.minimal_diff.protected_paths = [*cfg.skills.minimal_diff.protected_paths, "infra/**"]
+
+    # Symlink escape in spec.md
+    bundle.spec.write_text("---\nstatus: approved\n---\n## Target Files\n- `escape.py`\n", encoding="utf-8")
+    v_esc = run_all_guards(repo, cfg, staged=False)
+    assert v_esc.passed is False and "escapes repository root via symlink" in v_esc.reason
+
+    # Broken symlink in spec.md
+    bundle.spec.write_text("---\nstatus: approved\n---\n## Target Files\n- `broken.py`\n", encoding="utf-8")
+    v_brk = run_all_guards(repo, cfg, staged=False)
+    assert v_brk.passed is False and "broken symlink" in v_brk.reason
+
+    # Custom blocked/protected pattern declared only in plan.md
+    bundle.spec.write_text("---\nstatus: approved\n---\n## Target Files\n- `src/ok.py`\n", encoding="utf-8")
+    bundle.plan.write_text("---\nstatus: approved\n---\n## Target Files\n- `vault/token.json`\n", encoding="utf-8")
+    v_plan_blk = run_all_guards(repo, cfg, staged=False)
+    assert v_plan_blk.passed is False and "[privacy-gate]" in v_plan_blk.reason
+
+    bundle.plan.write_text("---\nstatus: approved\n---\n## Target Files\n- `infra/prod.tf`\n", encoding="utf-8")
+    v_plan_prot = run_all_guards(repo, cfg, staged=False)
+    assert v_plan_prot.passed is False and "protected path policy" in v_plan_prot.reason
+
+    # Unreadable active_spec.spec_path during runner validation -> controlled [spec-gate] failure
+    bundle.plan.write_text("---\nstatus: approved\n---\n", encoding="utf-8")
+    orig_read_text = Path.read_text
+    spec_reads = 0
+
+    def _fail_spec_read(self: Path, *args: object, **kwargs: object) -> str:
+        nonlocal spec_reads
+        if self == bundle.spec:
+            spec_reads += 1
+            if spec_reads >= 2:
+                raise OSError("cannot read")
+        return orig_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", _fail_spec_read)
+    v_unread = run_all_guards(repo, cfg, staged=False)
+    assert v_unread.passed is False and "[spec-gate] Unable to read active spec.md." in v_unread.reason

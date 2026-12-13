@@ -221,7 +221,13 @@ def spec_approve(
     root = _resolve_repo(repo)
     cfg = _load_cli_config(root / ".harness" / "harness.toml")
     try:
-        approve_spec(root / cfg.workflow.specs_dir, slug=slug)
+        approve_spec(
+            root / cfg.workflow.specs_dir,
+            slug=slug,
+            repo_root=root,
+            blocked_paths=cfg.security.blocked_paths,
+            protected_paths=cfg.skills.minimal_diff.protected_paths,
+        )
     except (SpecError, OSError) as exc:
         _fail(str(exc))
     typer.echo(f"Approved spec '{slug}'")

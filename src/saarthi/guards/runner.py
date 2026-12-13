@@ -15,7 +15,12 @@ from saarthi.guards.git_utils import (
 from saarthi.guards.models import GateVerdict
 from saarthi.guards.privacy_guard import check_privacy_and_logs
 from saarthi.privacy import mask_text
-from saarthi.specs import get_active_spec
+from saarthi.specs import (
+    ActiveSpec,
+    get_active_spec,
+    validate_spec_target_files,
+    validate_target_file_entries,
+)
 
 _GIT_HOOK_ENV_VARS = frozenset(
     {
@@ -38,6 +43,41 @@ def _fail(files_count: int, lines_count: int, reason: str, spec_slug: str = "") 
         spec_slug=spec_slug,
         reason=mask_text(reason),
     )
+
+
+def _validate_active_spec_targets(cwd: Path, active_spec: ActiveSpec, config: HarnessConfig) -> str | None:
+    spec_path = active_spec.spec_path
+    try:
+        if spec_path.is_symlink() and not spec_path.exists():
+            return "[spec-gate] Unable to read active spec.md."
+        if not spec_path.is_file() or not spec_path.resolve().is_relative_to(cwd.resolve()):
+            return "[spec-gate] Unable to read active spec.md."
+        spec_text = spec_path.read_text(encoding="utf-8")
+    except OSError, RuntimeError, UnicodeDecodeError:
+        return "[spec-gate] Unable to read active spec.md."
+
+    blocked = config.security.blocked_paths
+    protected = config.skills.minimal_diff.protected_paths
+    result = validate_spec_target_files(
+        spec_text,
+        repo_root=cwd,
+        blocked_paths=blocked,
+        protected_paths=protected,
+    )
+    spec_targets = set(result.targets)
+    extra_targets = [t for t in active_spec.target_files if t not in spec_targets]
+    extra_violations = (
+        validate_target_file_entries(
+            extra_targets,
+            repo_root=cwd,
+            blocked_paths=blocked,
+            protected_paths=protected,
+        )
+        if extra_targets
+        else ()
+    )
+    violations = (*result.violations, *extra_violations)
+    return "\n".join(violations) if violations else None
 
 
 def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) -> GateVerdict:
@@ -92,6 +132,11 @@ def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) ->
         )
 
     spec_slug = active_spec.slug if active_spec else ""
+
+    if active_spec is not None:
+        spec_target_err = _validate_active_spec_targets(cwd, active_spec, config)
+        if spec_target_err:
+            return _fail(files_count, lines_count, spec_target_err, spec_slug=spec_slug)
 
     if non_exempt and active_spec and config.workflow.enforce_spec_file_scope:
         undeclared = [f for f in non_exempt if not matches_any(f, active_spec.target_files)]

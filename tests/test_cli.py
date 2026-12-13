@@ -408,3 +408,83 @@ def test_cli_verify_stop_hook_invalid_binary_and_stream_errors_exit_1(
         res = runner.invoke(app, ["verify", "--stop-hook", "--repo", str(tmp_path)])
         assert res.exit_code == 1 and isinstance(res.exception, SystemExit)
         assert res.stdout == "" and "Invalid stop-hook input:" in res.stderr
+
+
+def test_cli_spec_approve_enforces_config_policies_masks_pii_and_approves_valid(tmp_path: Path) -> None:
+    cfg = HarnessConfig()
+    cfg.security.blocked_paths = [*cfg.security.blocked_paths, "vault/**"]
+    cfg.skills.minimal_diff.protected_paths = [*cfg.skills.minimal_diff.protected_paths, "infra/**"]
+    save_config(cfg, tmp_path / ".harness" / "harness.toml")
+
+    specs_dir = tmp_path / ".harness" / "specs"
+    bundle = create_spec_bundle(specs_dir, slug="policy-check", title="Policy Check")
+
+    # Custom blocked_paths from harness.toml
+    bundle.spec.write_text("---\nstatus: draft\n---\n## Target Files\n- `vault/secret.json`\n", encoding="utf-8")
+    res_blocked = runner.invoke(app, ["spec", "approve", "policy-check", "--repo", str(tmp_path)])
+    assert res_blocked.exit_code == 1 and "Traceback" not in res_blocked.output
+    assert "[privacy-gate]" in res_blocked.stderr
+
+    # Custom protected_paths from harness.toml
+    bundle.spec.write_text("---\nstatus: draft\n---\n## Target Files\n- `infra/deploy.yaml`\n", encoding="utf-8")
+    res_protected = runner.invoke(app, ["spec", "approve", "policy-check", "--repo", str(tmp_path)])
+    assert res_protected.exit_code == 1 and "Traceback" not in res_protected.output
+    assert "protected path policy" in res_protected.stderr
+
+    # PII / token redaction on stderr + atomic draft preservation
+    bundle.spec.write_text(
+        "---\nstatus: draft\n---\n## Target Files\n- `../user@example.com`\n- `../sk-1234567890abcdef1234`\n",
+        encoding="utf-8",
+    )
+    res_pii = runner.invoke(app, ["spec", "approve", "policy-check", "--repo", str(tmp_path)])
+    assert res_pii.exit_code == 1 and "Traceback" not in res_pii.output
+    assert "[REDACTED]" in res_pii.stderr
+    assert "user@example.com" not in res_pii.output and "sk-1234567890abcdef1234" not in res_pii.output
+    for artifact in (bundle.requirements, bundle.spec, bundle.plan):
+        assert "status: draft" in artifact.read_text(encoding="utf-8")
+        assert "status: approved" not in artifact.read_text(encoding="utf-8")
+
+    # Valid spec approves cleanly
+    bundle.spec.write_text("---\nstatus: draft\n---\n## Target Files\n- `src/app.py`\n", encoding="utf-8")
+    res_ok = runner.invoke(app, ["spec", "approve", "policy-check", "--repo", str(tmp_path)])
+    assert res_ok.exit_code == 0
+    assert "Approved spec 'policy-check'" in res_ok.output
+
+
+def test_cli_verify_modes_exit_2_on_invalid_active_spec_and_0_when_valid(tmp_path: Path) -> None:
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=tmp_path, check=True)
+    (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text(".env*\n*.pem\n*.key\n**/secrets/**\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+
+    save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
+    specs_dir = tmp_path / ".harness" / "specs"
+    bundle = create_spec_bundle(specs_dir, slug="verify-modes", title="Verify Modes")
+    bundle.spec.write_text(
+        "---\nstatus: approved\n---\n## Target Files\n- `../user@example.com`\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "src/app.py"], cwd=tmp_path, check=True)
+
+    for args, stdin_data in (
+        (["verify", "--repo", str(tmp_path)], None),
+        (["verify", "--staged", "--repo", str(tmp_path)], None),
+        (["verify", "--stop-hook", "--repo", str(tmp_path)], '{"stop_hook_active": false}'),
+    ):
+        res = runner.invoke(app, args, input=stdin_data)
+        assert res.exit_code == 2 and "Traceback" not in res.output
+        assert "[REDACTED]" in res.stderr and "user@example.com" not in res.output
+
+    bundle.spec.write_text("---\nstatus: approved\n---\n## Target Files\n- `src/app.py`\n", encoding="utf-8")
+    for args, stdin_data in (
+        (["verify", "--repo", str(tmp_path)], None),
+        (["verify", "--staged", "--repo", str(tmp_path)], None),
+        (["verify", "--stop-hook", "--repo", str(tmp_path)], '{"stop_hook_active": false}'),
+    ):
+        res_ok = runner.invoke(app, args, input=stdin_data)
+        assert res_ok.exit_code == 0
