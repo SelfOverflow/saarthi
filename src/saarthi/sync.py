@@ -29,9 +29,9 @@ def sync_workspace(repo_root: Path, user_harness_dir: Path | None = None) -> Syn
     config = load_config(config_path)
 
     skills = resolve_skills(repo_root, config, user_harness_dir=user_harness_dir)
-    agents = load_core_markdown_map("agents")
-    workflows = load_core_markdown_map("workflows")
-    root_md = compose_root_instructions(repo_root)
+    agents = load_core_markdown_map("agents", config=config)
+    workflows = load_core_markdown_map("workflows", config=config)
+    root_md = compose_root_instructions(repo_root, config=config)
     lock: dict[str, str] = {}
 
     renderers = {"claude": render_claude_adapter, "gemini": render_gemini_adapter, "agy": sync_antigravity_skills}
