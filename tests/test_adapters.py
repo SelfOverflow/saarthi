@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -6,7 +7,9 @@ from typer.testing import CliRunner
 
 from saarthi.cli import app
 from saarthi.config import HarnessConfig, save_config
-from saarthi.guards.privacy_guard import check_gitignore_coverage
+from saarthi.guards.privacy_guard import SECRET_DIFF_PATTERN, check_gitignore_coverage
+from saarthi.privacy import TEXT_REDACTION_PATTERNS
+from saarthi.renderer import compose_root_instructions, load_core_markdown_map, resolve_skills
 from saarthi.sync import sync_workspace
 
 runner = CliRunner()
@@ -247,3 +250,102 @@ def test_readme_documents_langsmith_dotenv_trace_and_gitignore() -> None:
     ):
         assert token in readme
     assert "no native otel" in readme.lower() or "without a native otel" in readme.lower()
+
+
+def test_core_asd_ste100_renders_in_root_skills_and_agents(tmp_path: Path) -> None:
+    cfg = HarnessConfig()
+    root_text = compose_root_instructions(tmp_path, cfg)
+    skills = resolve_skills(tmp_path, cfg, user_harness_dir=tmp_path / "home_harness")
+    agents = load_core_markdown_map("agents", cfg)
+
+    expected_ste_tokens = (
+        "## Prose Style (ASD-STE100)",
+        "active voice",
+        "imperative mood",
+        "one instruction or idea per sentence",
+        "unambiguous verbs and nouns",
+        "noun clusters",
+    )
+    preserved_tokens = (
+        "## Before you write",
+        "## The smallest complete change",
+        "shortcut: <the limit>, <when to upgrade>",
+        "Never cut:",
+    )
+
+    assert "Never read, grep, or print secrets" in root_text
+    assert set(skills) == {"minimal-diff", "tdd-feature", "pii-safe-logs"}
+    assert "Never pass sensitive fields" in skills["pii-safe-logs"]
+    assert "## Prose Style (ASD-STE100)" not in skills["pii-safe-logs"]
+
+    agent_names = ("diff-reviewer", "implementation-planner", "requirements-interviewer", "spec-architect")
+    skill_targets = [skills[name] for name in ("minimal-diff", "tdd-feature")]
+    targets = [root_text, *skill_targets, *(agents[name] for name in agent_names)]
+    for rendered in targets:
+        for token in (*preserved_tokens, *expected_ste_tokens):
+            assert token in rendered
+
+
+_STE_TARGET_FILES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".agents/skills/diff-reviewer/SKILL.md",
+    ".agents/skills/implementation-planner/SKILL.md",
+    ".agents/skills/minimal-diff/SKILL.md",
+    ".agents/skills/requirements-interviewer/SKILL.md",
+    ".agents/skills/spec-architect/SKILL.md",
+    ".agents/skills/tdd-feature/SKILL.md",
+    ".claude/agents/diff-reviewer.md",
+    ".claude/agents/implementation-planner.md",
+    ".claude/agents/requirements-interviewer.md",
+    ".claude/agents/spec-architect.md",
+    ".claude/skills/minimal-diff/SKILL.md",
+    ".claude/skills/tdd-feature/SKILL.md",
+    ".gemini/agents/diff-reviewer.md",
+    ".gemini/agents/implementation-planner.md",
+    ".gemini/agents/requirements-interviewer.md",
+    ".gemini/agents/spec-architect.md",
+    ".gemini/skills/minimal-diff/SKILL.md",
+    ".gemini/skills/tdd-feature/SKILL.md",
+)
+
+
+def test_sync_propagates_asd_ste100_exemptions_and_stays_pii_safe(tmp_path: Path) -> None:
+    save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
+    sync_workspace(tmp_path, user_harness_dir=tmp_path / "home_harness")
+
+    exemption_tokens = (
+        "Keep verbatim without rewording:",
+        "status: draft",
+        "status: approved",
+        "## Target Files",
+        "Jinja2 tags",
+        "shortcut:",
+        "[spec-gate]",
+        "[minimal-diff]",
+        "[privacy-gate]",
+        "[REDACTED]",
+    )
+
+    lock_data = json.loads((tmp_path / ".harness" / ".lock.json").read_text(encoding="utf-8"))
+    for rel_path in _STE_TARGET_FILES:
+        content = (tmp_path / rel_path).read_text(encoding="utf-8")
+        assert "## Prose Style (ASD-STE100)" in content
+        for token in exemption_tokens:
+            assert token in content
+        assert hashlib.sha256(content.encode("utf-8")).hexdigest() == lock_data[rel_path]
+        assert not SECRET_DIFF_PATTERN.search(content)
+        assert not any(rx.search(content) for rx in TEXT_REDACTION_PATTERNS)
+
+        if rel_path.startswith(".agents/skills/"):
+            assert content.startswith("---\nname: ") and "\ndescription: " in content
+
+
+def test_repo_synced_outputs_match_lockfile_and_contain_asd_ste100() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    lock_data = json.loads((repo_root / ".harness" / ".lock.json").read_text(encoding="utf-8"))
+    for rel_path in _STE_TARGET_FILES:
+        content = (repo_root / rel_path).read_text(encoding="utf-8")
+        assert "## Prose Style (ASD-STE100)" in content
+        assert hashlib.sha256(content.encode("utf-8")).hexdigest() == lock_data[rel_path]

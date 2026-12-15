@@ -32,6 +32,16 @@ Take the first option that fully works:
 
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the calibration real hardware needs, anything the user asked for.
 
+## Prose Style (ASD-STE100)
+
+Apply Simplified Technical English (ASD-STE100) to prose around code (replies, explanations, specs, plans, docs, PR text, and explanatory comments):
+
+- Use active voice and imperative mood for steps or instructions.
+- Write short, clear sentences with one instruction or idea per sentence.
+- Pick plain, unambiguous verbs and nouns; keep one term for one concept.
+- Break stacked noun clusters with prepositions or verbs.
+- Keep verbatim without rewording: code blocks, inline code, symbol/API names, CLI flags, file paths, globs, YAML frontmatter (`status: draft`, `status: approved`), spec headings (`## Target Files`), Jinja2 tags, `shortcut:` comments, and gate/redaction markers (`[spec-gate]`, `[minimal-diff]`, `[privacy-gate]`, `[REDACTED]`).
+
 
 Always write a failing test first, verify it fails for the expected reason, write the minimal code to pass, and refactor while keeping tests green.
 
