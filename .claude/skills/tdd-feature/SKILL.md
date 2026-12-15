@@ -31,6 +31,7 @@ Take the first option that fully works:
 
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the calibration real hardware needs, anything the user asked for.
 
+
 Always write a failing test first, verify it fails for the expected reason, write the minimal code to pass, and refactor while keeping tests green.
 
 While writing the tests, consider them writing outside-in, in order to ensure that the tests stay in sync with what the end user observes. If there are no tools/libraries available to achieve this, prompt the user to install the necessary tools according to the project stack.
