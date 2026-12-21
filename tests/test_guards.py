@@ -548,3 +548,55 @@ def test_plain_and_staged_verify_stay_strict_with_dirty_draft_bundle(tmp_path: P
         verdict = run_all_guards(tmp_path, HarnessConfig(), **kwargs)
         assert verdict.passed is False
         assert "No approved spec found" in verdict.reason
+
+
+def _approve_bundle(repo: Path, slug: str, target: str) -> None:
+    specs_dir = repo / ".harness" / "specs"
+    bundle = create_spec_bundle(specs_dir, slug=slug, title=slug)
+    bundle.spec.write_text(f"---\nstatus: draft\n---\n## Target Files\n- {target}\n", encoding="utf-8")
+    approve_spec(specs_dir, slug)
+
+
+def test_stop_hook_drafting_skips_scope_check_of_stale_approved_bundle(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    _approve_bundle(tmp_path, "old", "src/other.py")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "old"], cwd=tmp_path, check=True, capture_output=True)
+    create_spec_bundle(tmp_path / ".harness" / "specs", slug="new", title="New")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    verdict = run_all_guards(tmp_path, HarnessConfig(), stop_hook=True)
+    assert verdict.passed is True, verdict.reason
+    assert "Undeclared files modified" not in verdict.reason
+    assert "Undeclared files modified" in run_all_guards(tmp_path, HarnessConfig(), stop_hook=False).reason
+
+
+def test_stop_hook_without_dirty_draft_runs_full_spec_gate(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    _approve_bundle(tmp_path, "feat", "src/app.py")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    verdict = run_all_guards(tmp_path, HarnessConfig(), stop_hook=True)
+    assert verdict.passed is True, verdict.reason
+    assert verdict.spec_slug == "feat"
+
+    (tmp_path / "undeclared.py").write_text("y = 2\n", encoding="utf-8")
+    verdict_scope = run_all_guards(tmp_path, HarnessConfig(), stop_hook=True)
+    assert verdict_scope.passed is False
+    assert "Undeclared files modified" in verdict_scope.reason
+
+
+def test_stop_hook_ignores_draft_spec_symlinked_outside_bundle(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    outside = tmp_path / "outside-spec.md"
+    outside.write_text("---\nstatus: draft\n---\n# Outside\n", encoding="utf-8")
+    linked = tmp_path / ".harness" / "specs" / "linked"
+    linked.mkdir(parents=True)
+    (linked / "spec.md").symlink_to(outside)
+    (tmp_path / "notes.txt").write_text("scratch\n", encoding="utf-8")
+
+    verdict = run_all_guards(tmp_path, HarnessConfig(), stop_hook=True)
+    assert verdict.passed is False
+    assert "No approved spec found" in verdict.reason

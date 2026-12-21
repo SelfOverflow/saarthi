@@ -125,7 +125,7 @@ def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False, st
 
     # 1. Spec & Scope Gate
     drafting = stop_hook and not staged and has_dirty_draft_bundle(cwd, config.workflow.specs_dir, changed)
-    active_spec = get_active_spec(cwd / config.workflow.specs_dir)
+    active_spec = None if drafting else get_active_spec(cwd / config.workflow.specs_dir)
     if non_exempt and config.workflow.require_approved_spec and active_spec is None and not drafting:
         return _fail(
             files_count,
