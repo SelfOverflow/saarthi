@@ -489,3 +489,62 @@ def test_has_dirty_draft_bundle_matches_only_changed_draft_bundles(tmp_path: Pat
     assert check([".harness/specs/done/plan.md"]) is False
     assert check([".harness/specs/ghost/spec.md"]) is False
     assert check([".harness/specs/../x/spec.md"]) is False
+
+
+def _dirty_draft_repo(repo: Path) -> None:
+    _init_git_repo(repo)
+    create_spec_bundle(repo / ".harness" / "specs", slug="drafting", title="Drafting")
+    (repo / "notes.txt").write_text("scratch\n", encoding="utf-8")
+
+
+def test_stop_hook_skips_spec_gate_for_dirty_draft_bundle(tmp_path: Path) -> None:
+    _dirty_draft_repo(tmp_path)
+    verdict = run_all_guards(tmp_path, HarnessConfig(), stop_hook=True)
+    assert verdict.passed is True, verdict.reason
+    assert verdict.spec_slug == ""
+
+
+def test_stop_hook_drafting_still_runs_other_gates(tmp_path: Path) -> None:
+    _dirty_draft_repo(tmp_path)
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "app.py"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "app"], cwd=tmp_path, check=True, capture_output=True)
+    (tmp_path / "app.py").write_text("x = 2\n", encoding="utf-8")
+
+    cfg = HarnessConfig()
+    cfg.skills.minimal_diff.max_files = 0
+    verdict = run_all_guards(tmp_path, cfg, stop_hook=True)
+    assert verdict.passed is False
+    assert "[minimal-diff]" in verdict.reason
+
+    (tmp_path / "app.py").write_text(
+        "import logging\nlogger = logging.getLogger(__name__)\n"
+        "def f(patient_id: str) -> None:\n    logger.info('Handling %s', patient_id)\n",
+        encoding="utf-8",
+    )
+    verdict_pii = run_all_guards(tmp_path, HarnessConfig(), stop_hook=True)
+    assert verdict_pii.passed is False
+    assert "[privacy-gate]" in verdict_pii.reason
+
+
+def test_stop_hook_stays_strict_for_clean_draft_bundle(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    create_spec_bundle(tmp_path / ".harness" / "specs", slug="drafting", title="Drafting")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "draft"], cwd=tmp_path, check=True, capture_output=True)
+    (tmp_path / "notes.txt").write_text("scratch\n", encoding="utf-8")
+
+    verdict = run_all_guards(tmp_path, HarnessConfig(), stop_hook=True)
+    assert verdict.passed is False
+    assert "No approved spec found" in verdict.reason
+
+
+def test_plain_and_staged_verify_stay_strict_with_dirty_draft_bundle(tmp_path: Path) -> None:
+    _dirty_draft_repo(tmp_path)
+    assert "No approved spec found" in run_all_guards(tmp_path, HarnessConfig(), stop_hook=False).reason
+
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    for kwargs in ({"staged": True}, {"staged": True, "stop_hook": True}):
+        verdict = run_all_guards(tmp_path, HarnessConfig(), **kwargs)
+        assert verdict.passed is False
+        assert "No approved spec found" in verdict.reason

@@ -18,6 +18,7 @@ from saarthi.privacy import mask_text
 from saarthi.specs import (
     ActiveSpec,
     get_active_spec,
+    has_dirty_draft_bundle,
     validate_spec_target_files,
     validate_target_file_entries,
 )
@@ -80,7 +81,7 @@ def _validate_active_spec_targets(cwd: Path, active_spec: ActiveSpec, config: Ha
     return "\n".join(violations) if violations else None
 
 
-def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) -> GateVerdict:
+def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False, stop_hook: bool = False) -> GateVerdict:
     """Execute spec-scope, diff-budget, privacy, and path-scoped language checks."""
     exempt = config.workflow.exempt_paths
     staged_changes: list[StagedChange] | None = None
@@ -123,8 +124,9 @@ def run_all_guards(cwd: Path, config: HarnessConfig, *, staged: bool = False) ->
     non_exempt = sorted(non_exempt_paths)
 
     # 1. Spec & Scope Gate
+    drafting = stop_hook and not staged and has_dirty_draft_bundle(cwd, config.workflow.specs_dir, changed)
     active_spec = get_active_spec(cwd / config.workflow.specs_dir)
-    if non_exempt and config.workflow.require_approved_spec and active_spec is None:
+    if non_exempt and config.workflow.require_approved_spec and active_spec is None and not drafting:
         return _fail(
             files_count,
             lines_count,
