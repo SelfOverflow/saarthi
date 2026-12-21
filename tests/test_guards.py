@@ -16,7 +16,7 @@ from saarthi.guards.git_utils import (
 )
 from saarthi.guards.privacy_guard import check_gitignore_coverage, check_privacy_and_logs
 from saarthi.guards.runner import run_all_guards
-from saarthi.specs import approve_spec, create_spec_bundle
+from saarthi.specs import approve_spec, create_spec_bundle, has_dirty_draft_bundle
 
 
 def _init_git_repo(repo: Path) -> None:
@@ -104,7 +104,7 @@ def test_excludes_markdown_and_lockfiles_from_diff_budget_but_scans_for_secrets(
     assert verdict.lines_changed == 0
 
     # Ensure secrets pasted into Markdown files are still blocked by the privacy gate
-    (tmp_path / "docs" / "notes.md").write_text("Leaked key: sk-1234567890abcdef123456\n", encoding="utf-8")
+    (tmp_path / "docs" / "notes.md").write_text("Leaked key: sk-" + "1234567890abcdef123456\n", encoding="utf-8")
     verdict_secret = run_all_guards(tmp_path, cfg)
     assert verdict_secret.passed is False
     assert "privacy-gate" in verdict_secret.reason.lower()
@@ -175,7 +175,7 @@ def test_staged_changes_unborn_head_renames_deletions_binary_and_blobs(tmp_path:
 
 def test_staged_privacy_partial_staging_and_redacted_reasons(tmp_path: Path) -> None:
     _init_git_repo(tmp_path)
-    secret_val = "sk-1234567890abcdef123456"
+    secret_val = "sk-" + "1234567890abcdef123456"
     target = tmp_path / "service.py"
     target.write_text("TOKEN = 'safe'\n", encoding="utf-8")
     subprocess.run(["git", "add", "service.py"], cwd=tmp_path, check=True)
@@ -222,7 +222,7 @@ def test_staged_privacy_ast_markdown_deletions_binary_and_scoped_logs(tmp_path: 
         encoding="utf-8",
     )
     (tmp_path / "app.log").write_text("email=alice@example.com\n", encoding="utf-8")
-    (tmp_path / "README.md").write_text("key: ghp_1234567890abcdefghij1234\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("key: ghp_" + "1234567890abcdefghij1234\n", encoding="utf-8")
     subprocess.run(["git", "add", "leak.py", "app.log", "README.md"], cwd=tmp_path, check=True)
     changes2 = get_staged_changes(tmp_path)
     err = check_privacy_and_logs(
@@ -233,7 +233,7 @@ def test_staged_privacy_ast_markdown_deletions_binary_and_scoped_logs(tmp_path: 
     assert "app.log" in err
     assert "README.md" in err
     assert "alice@example.com" not in err
-    assert "ghp_1234567890abcdefghij1234" not in err
+    assert "ghp_" + "1234567890abcdefghij1234" not in err
 
 
 def test_run_all_guards_staged_empty_and_blocked_paths_hard_block(tmp_path: Path) -> None:
@@ -470,3 +470,22 @@ def test_run_all_guards_rejects_symlinks_plan_targets_custom_policies_and_unread
     monkeypatch.setattr(Path, "read_text", _fail_spec_read)
     v_unread = run_all_guards(repo, cfg, staged=False)
     assert v_unread.passed is False and "[spec-gate] Unable to read active spec.md." in v_unread.reason
+
+
+def test_has_dirty_draft_bundle_matches_only_changed_draft_bundles(tmp_path: Path) -> None:
+    specs_dir = tmp_path / ".harness" / "specs"
+    create_spec_bundle(specs_dir, slug="drafting", title="Drafting")
+    done = create_spec_bundle(specs_dir, slug="done", title="Done")
+    done.spec.write_text("---\nstatus: approved\n---\n# Done\n", encoding="utf-8")
+
+    def check(changed: list[str], specs_dir_rel: str = ".harness/specs") -> bool:
+        return has_dirty_draft_bundle(tmp_path, specs_dir_rel, changed)
+
+    assert check([".harness/specs/drafting/spec.md"]) is True
+    assert check([".harness/specs/drafting/spec.md"], ".harness/specs/") is True
+    assert check([".harness/specs/drafting"]) is False
+    assert check(["notes.txt"]) is False
+    assert check([]) is False
+    assert check([".harness/specs/done/plan.md"]) is False
+    assert check([".harness/specs/ghost/spec.md"]) is False
+    assert check([".harness/specs/../x/spec.md"]) is False

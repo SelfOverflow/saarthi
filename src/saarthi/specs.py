@@ -382,3 +382,27 @@ def get_active_spec(specs_dir: Path) -> ActiveSpec | None:
         targets = sorted(set([*_extract_target_files(spec_text), *_extract_target_files(plan_text)]))
         return ActiveSpec(slug=spec_dir.name, spec_path=spec_path, target_files=targets, status="approved")
     return None
+
+
+def has_dirty_draft_bundle(repo_root: Path, specs_dir_rel: str, changed: Sequence[str]) -> bool:
+    """Return True if a changed path is inside a bundle whose spec.md is `status: draft`."""
+    # shortcut: an absolute workflow.specs_dir never matches the repo-relative changed paths, so the stop hook
+    # stays strict; add path normalization only if a user sets an absolute specs_dir.
+    prefix = f"{PurePosixPath(specs_dir_rel).as_posix().strip('/')}/"
+    slugs = {rest.split("/", 1)[0] for f in changed if f.startswith(prefix) and "/" in (rest := f[len(prefix) :])}
+    specs_dir = repo_root / specs_dir_rel
+    try:
+        specs_root = specs_dir.resolve()
+    except OSError, RuntimeError:
+        return False
+    for slug in sorted(s for s in slugs if s):
+        spec_dir = specs_dir / slug
+        try:
+            if not spec_dir.is_dir() or not spec_dir.resolve().is_relative_to(specs_root):
+                continue
+        except OSError, RuntimeError:
+            continue
+        spec_text = _read_safe_utf8(spec_dir / "spec.md", spec_dir)
+        if spec_text is not None and extract_frontmatter_status(spec_text) == "draft":
+            return True
+    return False
