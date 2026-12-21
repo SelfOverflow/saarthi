@@ -30,6 +30,8 @@ Do not change the 7 older approved bundles. Marking them `status: completed` is 
 - tests/test_guards.py
 - tests/test_cli.py
 - README.md
+- tests/adversarial/test_fix_verify_stop_hook_redteam.py
+- src/saarthi/guards/git_utils.py
 
 ## 2. Data and API Contracts
 

@@ -353,7 +353,7 @@ def approve_spec(
         content = _read_safe_utf8(path, bundle_dir)
         if content is None:
             raise SpecError(mask_text(f"Spec bundle file '{slug}/{filename}' is unreadable or unsafe."))
-        updated = re.sub(r"(?m)^status:\s*draft\s*$", "status: approved", content)
+        updated = re.sub(r"(?mi)^status:\s*([\"']?)draft\1\s*$", "status: approved", content)
         pending_writes.append((path, updated))
 
     for path, updated in pending_writes:
@@ -386,8 +386,10 @@ def get_active_spec(specs_dir: Path) -> ActiveSpec | None:
 
 def has_dirty_draft_bundle(repo_root: Path, specs_dir_rel: str, changed: Sequence[str]) -> bool:
     """Return True if a changed path is inside a bundle whose spec.md is `status: draft`."""
-    # shortcut: an absolute workflow.specs_dir never matches the repo-relative changed paths, so the stop hook
-    # stays strict; add path normalization only if a user sets an absolute specs_dir.
+    # shortcut: an absolute workflow.specs_dir always keeps the stop hook strict; add path normalization only if
+    # a user sets an absolute specs_dir.
+    if PurePosixPath(specs_dir_rel).is_absolute():
+        return False
     prefix = f"{PurePosixPath(specs_dir_rel).as_posix().strip('/')}/"
     slugs = {rest.split("/", 1)[0] for f in changed if f.startswith(prefix) and "/" in (rest := f[len(prefix) :])}
     specs_dir = repo_root / specs_dir_rel
@@ -395,7 +397,7 @@ def has_dirty_draft_bundle(repo_root: Path, specs_dir_rel: str, changed: Sequenc
         specs_root = specs_dir.resolve()
     except OSError, RuntimeError:
         return False
-    for slug in sorted(s for s in slugs if s):
+    for slug in sorted(s for s in slugs if SAFE_NAME_PATTERN.fullmatch(s)):
         spec_dir = specs_dir / slug
         try:
             if not spec_dir.is_dir() or not spec_dir.resolve().is_relative_to(specs_root):

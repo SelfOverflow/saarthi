@@ -68,9 +68,10 @@ def _run_git_text(cwd: Path, args: list[str]) -> str:
 
 def get_changed_files(cwd: Path) -> list[str]:
     """Return all tracked modified/staged files plus untracked non-ignored files."""
-    tracked = _run_git_text(cwd, ["diff", "--name-only", "HEAD"]).splitlines()
-    untracked = _run_git_text(cwd, ["ls-files", "--others", "--exclude-standard"]).splitlines()
-    return sorted({f.strip() for f in [*tracked, *untracked] if f.strip()})
+    # -z: raw (unquoted) names for non-ASCII paths; --no-renames: list a moved file's old path too.
+    tracked = _run_git_text(cwd, ["diff", "--name-only", "-z", "--no-renames", "HEAD"]).split("\0")
+    untracked = _run_git_text(cwd, ["ls-files", "-z", "--others", "--exclude-standard"]).split("\0")
+    return sorted({f for f in [*tracked, *untracked] if f})
 
 
 def get_diff_stats(cwd: Path, exclude_patterns: list[str] | None = None) -> tuple[int, int]:
