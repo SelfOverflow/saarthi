@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Requirements: Fix verify stop hook in claude code
 

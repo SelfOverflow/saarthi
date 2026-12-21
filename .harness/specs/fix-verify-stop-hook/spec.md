@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Technical Spec: Fix verify stop hook in claude code
 
