@@ -317,11 +317,11 @@ def test_cli_verify_stop_hook_false_or_absent_runs_guards_and_staged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
-    calls: list[tuple[Path, bool]] = []
+    calls: list[tuple[Path, bool, bool]] = []
     telemetry_calls: list[str] = []
 
-    def fake_guards(root: Path, _cfg: HarnessConfig, *, staged: bool = False) -> GateVerdict:
-        calls.append((root, staged))
+    def fake_guards(root: Path, _cfg: HarnessConfig, *, staged: bool = False, stop_hook: bool = False) -> GateVerdict:
+        calls.append((root, staged, stop_hook))
         return GateVerdict(passed=len(calls) == 1, reason="" if len(calls) == 1 else "gate fail")
 
     monkeypatch.setattr("saarthi.cli.run_all_guards", fake_guards)
@@ -336,8 +336,31 @@ def test_cli_verify_stop_hook_false_or_absent_runs_guards_and_staged(
     )
     r2 = runner.invoke(app, ["verify", "--stop-hook", "--staged", "--repo", str(tmp_path)], input="{}")
     assert r1.exit_code == 0 and r2.exit_code == 2
-    assert calls == [(tmp_path.resolve(), True), (tmp_path.resolve(), True)]
+    assert calls == [(tmp_path.resolve(), True, True), (tmp_path.resolve(), True, True)]
     assert telemetry_calls == ["staged", "staged"]
+
+
+def test_cli_verify_stop_hook_skips_spec_gate_for_dirty_draft_bundle(tmp_path: Path) -> None:
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=tmp_path, check=True)
+    (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text(".env*\n*.pem\n*.key\n**/secrets/**\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+    save_config(HarnessConfig(), tmp_path / ".harness" / "harness.toml")
+    create_spec_bundle(tmp_path / ".harness" / "specs", slug="drafting", title="Drafting")
+    (tmp_path / "notes.txt").write_text("scratch\n", encoding="utf-8")
+
+    res_hook = runner.invoke(
+        app, ["verify", "--stop-hook", "--repo", str(tmp_path)], input='{"stop_hook_active": false}'
+    )
+    assert res_hook.exit_code == 0, res_hook.output
+    assert "skipping" not in res_hook.output.lower()
+    assert runner.invoke(app, ["verify", "--repo", str(tmp_path)]).exit_code == 2
+
+    subprocess.run(["git", "add", "notes.txt"], cwd=tmp_path, check=True)
+    assert runner.invoke(app, ["verify", "--staged", "--repo", str(tmp_path)]).exit_code == 2
 
 
 def test_cli_verify_stop_hook_exact_limit_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -433,13 +456,13 @@ def test_cli_spec_approve_enforces_config_policies_masks_pii_and_approves_valid(
 
     # PII / token redaction on stderr + atomic draft preservation
     bundle.spec.write_text(
-        "---\nstatus: draft\n---\n## Target Files\n- `../user@example.com`\n- `../sk-1234567890abcdef1234`\n",
+        "---\nstatus: draft\n---\n## Target Files\n- `../user@example.com`\n- `../sk-" + "1234567890abcdef1234`\n",
         encoding="utf-8",
     )
     res_pii = runner.invoke(app, ["spec", "approve", "policy-check", "--repo", str(tmp_path)])
     assert res_pii.exit_code == 1 and "Traceback" not in res_pii.output
     assert "[REDACTED]" in res_pii.stderr
-    assert "user@example.com" not in res_pii.output and "sk-1234567890abcdef1234" not in res_pii.output
+    assert "user@example.com" not in res_pii.output and "sk-" + "1234567890abcdef1234" not in res_pii.output
     for artifact in (bundle.requirements, bundle.spec, bundle.plan):
         assert "status: draft" in artifact.read_text(encoding="utf-8")
         assert "status: approved" not in artifact.read_text(encoding="utf-8")

@@ -445,7 +445,10 @@ def verify(
         bool,
         typer.Option(
             "--stop-hook",
-            help="Read host stop-hook JSON from stdin and skip verification when stop_hook_active is true",
+            help=(
+                "Read host stop-hook JSON from stdin; skip verification when stop_hook_active is true, "
+                "and skip the spec gate while a draft spec bundle has uncommitted changes"
+            ),
         ),
     ] = False,
 ) -> None:
@@ -464,7 +467,7 @@ def verify(
     _resolve_and_warn_langsmith(root, cfg)
     start = time.perf_counter()
     try:
-        verdict = run_all_guards(root, cfg, staged=staged)
+        verdict = run_all_guards(root, cfg, staged=staged, stop_hook=stop_hook)
     except (GitRepoError, OSError) as exc:
         _fail(str(exc))
     duration_ms = int((time.perf_counter() - start) * 1000)
