@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Technical Spec: Evals for Writing `requirements.md`, `spec.md`, and `plan.md`
 

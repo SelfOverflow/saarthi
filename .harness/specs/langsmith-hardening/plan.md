@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Implementation Plan: LangSmith Observability Hardening
 

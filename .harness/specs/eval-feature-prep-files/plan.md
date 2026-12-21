@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Implementation Plan: Evals for writing requirements.md, plan.md, specs.md
 

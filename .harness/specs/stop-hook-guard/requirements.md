@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Requirements: Stop Hook Guard
 

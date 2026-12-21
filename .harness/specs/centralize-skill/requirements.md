@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Requirements: Centralize the core philosophy of minimal changes
 

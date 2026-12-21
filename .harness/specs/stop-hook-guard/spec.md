@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Technical Spec: Stop Hook Guard
 

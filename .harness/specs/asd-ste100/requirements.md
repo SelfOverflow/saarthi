@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Requirements: Integrate ASD-STE100 language in core centralized skill
 

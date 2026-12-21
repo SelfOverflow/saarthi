@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 spec: .harness/specs/centralize-skill/spec.md
 ---
 # Implementation Plan: Centralize the Core Philosophy of Minimal Changes

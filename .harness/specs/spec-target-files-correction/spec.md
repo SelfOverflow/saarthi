@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Technical Spec: Correct list of Target files in spec.md
 

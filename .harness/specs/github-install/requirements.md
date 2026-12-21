@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Requirements: GitHub-Only Installation Support
 

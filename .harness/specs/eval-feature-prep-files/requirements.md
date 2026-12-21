@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Requirements: Evals for writing requirements.md, plan.md, specs.md
 

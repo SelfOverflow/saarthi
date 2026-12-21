@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 ---
 # Implementation Plan: Correct list of Target files in spec.md
 
