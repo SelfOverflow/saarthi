@@ -116,6 +116,7 @@ When Claude Code (`Stop` / `SubagentStop`) or Gemini CLI (`AfterAgent`) invokes 
 
 - If `"stop_hook_active": true`, verification and telemetry are skipped and `saarthi` exits `0` with a brief status line so the host CLI can terminate cleanly.
 - If `"stop_hook_active": false` or absent, normal verification runs (`0` pass, `2` gate failure).
+- While a bundle under `workflow.specs_dir` has `spec.md` at `status: draft` and has uncommitted or untracked changes, `--stop-hook` skips only the `spec-gate`. All other gates still run. `saarthi verify` and `saarthi verify --staged` stay strict.
 - If piped `stdin` is empty, exceeds 64 KiB, is invalid UTF-8/JSON, has duplicate keys or non-RFC 8259 constants (`NaN`/`Infinity`), is not a JSON object, or has a non-boolean `stop_hook_active`, `saarthi` exits with non-blocking code `1` and a static `stderr` error without echoing raw `stdin`.
 
 ## Verification Gates & Exit Codes
