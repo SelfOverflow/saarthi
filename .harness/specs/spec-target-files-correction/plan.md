@@ -71,7 +71,7 @@ Decompose `.harness/specs/spec-target-files-correction/spec.md` into 7 atomic Re
       - Broken symlink target or prefix inside `repo_root` with `"[spec-gate] Target path references broken symlink in '## Target Files': '<entry>'"`.
       - Simulated `(OSError, RuntimeError)` during resolution converted to controlled `"[spec-gate] Invalid or unresolvable target path in '## Target Files': '<entry>'"` (no unhandled exception).
     - `V8`: Reject entries matching `blocked_paths` (`.env`, `.env.local`, `sub/.env`, `secrets/k.txt`, `a.pem`, `secrets/`, existing directory `secrets` on disk, and custom `blocked_paths`) with `"[privacy-gate] Target path matches blocked security policy: '<entry>'"`, and entries matching `protected_paths` (`migrations/001.sql`, `terraform/main.tf`, `migrations/`, `api/schema.graphql`, and custom `protected_paths`) with `"[spec-gate] Target path matches protected path policy: '<entry>'"`.
-    - `V9`: Invalid target entry containing PII/secret token (e.g., `../user@example.com`, `../sk-1234567890abcdef1234`) is redacted to `[REDACTED]` in `violations`.
+    - `V9`: Invalid target entry containing PII/secret token (e.g., `../user@example.com`, `../sk-<fake-token>`) is redacted to `[REDACTED]` in `violations`.
     - `V12`: Unreadable (`chmod 0o000`) or secret-containing `.env` / `.pem` target is rejected by path policy without ever calling `open` / `read_text` / `read_bytes` on the target file (verified via monkeypatch spy).
   - Run `uv run pytest -q tests/test_specs.py` and confirm failure.
 - **Green**:
@@ -110,7 +110,7 @@ Decompose `.harness/specs/spec-target-files-correction/spec.md` into 7 atomic Re
 - **Red**:
   - Add failing tests in `tests/test_cli.py` invoking `saarthi spec approve <slug> --repo <tmp_path>`:
     - Custom `blocked_paths` / `protected_paths` configured in `.harness/harness.toml` reject matching targets in `spec.md` with exit code `1`, no `"Traceback"` in output, and `requirements.md` / `spec.md` / `plan.md` still at `status: draft`.
-    - Invalid target containing email/token (e.g., `../user@example.com`, `../sk-1234567890abcdef1234`) outputs `[REDACTED]` on `stderr` and never leaks raw PII/secrets.
+    - Invalid target containing email/token (e.g., `../user@example.com`, `../sk-<fake-token>`) outputs `[REDACTED]` on `stderr` and never leaks raw PII/secrets.
     - Valid `spec.md` approves cleanly with exit code `0`.
   - Run `uv run pytest -q tests/test_cli.py` and confirm failure (`approve_spec` in `spec_approve` does not yet receive `repo_root`, `blocked_paths`, or `protected_paths`).
 - **Green**:
